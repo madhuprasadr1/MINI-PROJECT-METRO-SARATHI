@@ -779,6 +779,32 @@ th {
   gap: 10px;
 }
 
+.metro-map-box {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  overflow: auto;
+  max-height: 820px;
+  text-align: center;
+}
+.metro-map-img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  max-height: 780px;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+.metro-map-img.zoomed {
+  max-width: none;
+  max-height: none;
+  width: 1650px;
+  cursor: zoom-out;
+}
+
 footer {
   background: var(--surface);
   padding-top: 16px;

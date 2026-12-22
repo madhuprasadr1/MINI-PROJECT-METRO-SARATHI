@@ -424,6 +424,7 @@ let passengerStations = [];
 let passengerForecast = null;
 let passengerFetchAt = 0;
 let passengerFetchBusy = false;
+let mapZoomed = false;
 
 function initPassengerPlanner() {
   studioEl.classList.remove("hidden");
@@ -1101,6 +1102,36 @@ function render(s) {
 
     split.append(pEbc, pFc);
     content.append(split);
+
+    const pMap = panel();
+    const mHead = el("div", "channel-section-head");
+    const mTitle = el("h2", "", "Namma Metro & Suburban Rail Network Map");
+    mTitle.style.marginBottom = "0";
+    const mActions = el("div", "actions");
+    mActions.style.marginTop = "0";
+    const btnZoom = el("button", "btn-ghost btn-sm", mapZoomed ? "Fit Map to Screen" : "Zoom Full Detail");
+    const lnkFull = el("a", "btn-ghost btn-sm", "Open Full Map");
+    lnkFull.href = "/assets/namma_metro_map.jpg";
+    lnkFull.target = "_blank";
+    lnkFull.rel = "noopener";
+    lnkFull.style.textDecoration = "none";
+    mActions.append(btnZoom, lnkFull);
+    mHead.append(mTitle, mActions);
+
+    const mapBox = el("div", "metro-map-box");
+    const mapImg = el("img", "metro-map-img" + (mapZoomed ? " zoomed" : ""));
+    mapImg.src = "/assets/namma_metro_map.jpg";
+    mapImg.alt = "Namma Metro and Suburban Rail Network Map";
+    const toggleZoom = () => {
+      mapZoomed = !mapZoomed;
+      mapImg.className = "metro-map-img" + (mapZoomed ? " zoomed" : "");
+      btnZoom.textContent = mapZoomed ? "Fit Map to Screen" : "Zoom Full Detail";
+    };
+    btnZoom.onclick = toggleZoom;
+    mapImg.onclick = toggleZoom;
+    mapBox.append(mapImg);
+    pMap.append(mHead, mapBox);
+    content.append(pMap);
   }
 }
 
