@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Metro Sarathi · Transit Crowd Intelligence</title>
+  <link rel="manifest" href="/assets/manifest.webmanifest">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <div class="metro-ribbon" aria-hidden="true"></div>
+  <header>
+    <div class="brand">
+      <span class="mark">M</span>
+      <div>
+        <strong>Metro Sarathi</strong>
+        <small>Real-Time Station Crowd &amp; Boarding Intelligence</small>
+      </div>
+    </div>
+    <div class="header-tools">
+      <select id="language" aria-label="Display language">
+        <option value="en">English</option>
+        <option value="kn">ಕನ್ನಡ</option>
+        <option value="hi">हिन्दी</option>
+      </select>
+      <div class="status-pill">
+        <span id="dot"></span>
+        <span id="connection">Connecting</span>
+      </div>
+    </div>
+  </header>
+  <nav aria-label="Display views">
+    <a href="/?view=staff" data-view="staff">Staff Control &amp; Live Video</a>
+    <a href="/?view=platform" data-view="platform">Platform Board</a>
+    <a href="/?view=passenger" data-view="passenger">Passenger Guide</a>
+    <a href="/?view=analytics" data-view="analytics">Benchmarks &amp; Network</a>
+  </nav>
+  <main>
+    <section class="intro">
+      <div>
+        <p class="eyebrow" id="station">STATION · DEMO</p>
+        <h1 id="title">Staff Control &amp; Live Video</h1>
+      </div>
+      <time id="time"></time>
+    </section>
+    <section id="studio" class="studio hidden"></section>
+    <section id="content" aria-live="polite"></section>
+  </main>
+  <footer>Metro Sarathi Prototype · Hybrid YOLO26s + Density Routing · Local Edge &amp; Core</footer>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

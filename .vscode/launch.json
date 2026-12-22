@@ -1,0 +1,38 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Metro Sarathi core",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "metro_sarathi.service",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Metro Sarathi video",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "metro_sarathi.run",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "args": [
+        "--source", "${input:video}",
+        "--detector", "models/detector/metro_best.pt",
+        "--density-weights", "models/fidtm/ShanghaiA/model_best_57.pth",
+        "--density-overlay", "--core-url", "http://127.0.0.1:8000", "--show", "--realtime"
+      ]
+    },
+    {
+      "name": "Metro Sarathi synthetic display",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "metro_sarathi.demo",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ],
+  "inputs": [
+    {"id": "video", "type": "promptString", "description": "Video path", "default": "data/videos/demo.mp4"}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "station": "DEMO",
+  "description": "Single whole-frame zone for full-image calibration and general clip counting.",
+  "zones": [
+    {
+      "id": "scene",
+      "kind": "platform",
+      "capacity": 60,
+      "area_m2": 60,
+      "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]
+    }
+  ]
+}

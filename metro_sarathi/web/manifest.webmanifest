@@ -1,0 +1,13 @@
+{
+  "name": "Metro Sarathi Passenger Guide",
+  "short_name": "Metro Sarathi",
+  "start_url": "/?view=passenger",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}
