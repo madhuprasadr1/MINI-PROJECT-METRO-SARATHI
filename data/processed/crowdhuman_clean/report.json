@@ -1,0 +1,35 @@
+{
+  "train": {
+    "total_images": 12000,
+    "kept_detector": 11313,
+    "skipped_empty": 3,
+    "skipped_low_coverage": 684,
+    "total_boxes": 176172,
+    "dropped_fp": 29846,
+    "total_heads": 314307,
+    "mean_boxes_per_kept_image": 15.572527181119067,
+    "mean_heads_per_image": 26.19225
+  },
+  "val": {
+    "total_images": 1500,
+    "kept_detector": 1373,
+    "skipped_empty": 0,
+    "skipped_low_coverage": 127,
+    "total_boxes": 22214,
+    "dropped_fp": 4034,
+    "total_heads": 44439,
+    "mean_boxes_per_kept_image": 16.17916970138383,
+    "mean_heads_per_image": 29.626
+  },
+  "test": {
+    "total_images": 1500,
+    "kept_detector": 1404,
+    "skipped_empty": 0,
+    "skipped_low_coverage": 96,
+    "total_boxes": 22582,
+    "dropped_fp": 3639,
+    "total_heads": 43286,
+    "mean_boxes_per_kept_image": 16.084045584045583,
+    "mean_heads_per_image": 28.857333333333333
+  }
+}

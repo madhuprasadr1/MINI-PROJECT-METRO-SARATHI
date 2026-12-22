@@ -37,6 +37,13 @@ class CoreTests(unittest.TestCase):
                    {"capacity": 10, "load": 2, "alight_rate": 0}]
         g = guidance(coaches, [4, 3], [[0, 1], [1, 0]])
         self.assertEqual(g["probabilities"], [[0, 1], [0, 1]])
+        # Two platform cameras feeding six coaches should distribute pressure without IndexError.
+        six_coaches = [{"capacity": 40, "load": 10 * (i == 0), "alight_rate": 0.25} for i in range(6)]
+        six_coaches[0] = {"capacity": 40, "load": 40, "alight_rate": 0}
+        g2 = guidance(six_coaches, [30, 10], [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0]])
+        self.assertEqual(len(g2["probabilities"]), 2)
+        self.assertEqual(g2["probabilities"][0][0], 0.0)
+        self.assertAlmostEqual(sum(g2["probabilities"][0]), 1.0)
         self.assertAlmostEqual(gini([10, 10]), 0)
         self.assertAlmostEqual(gini([0, 10]), .5)
         self.assertEqual(error_metrics([1, 3], [2, 2])["mae"], 1)

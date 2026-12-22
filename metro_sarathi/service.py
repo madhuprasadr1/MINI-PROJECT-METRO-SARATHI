@@ -1,6 +1,7 @@
 """Local counts-only core, history, forecasts and three display views."""
 import argparse
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 import csv
 from datetime import datetime, timezone
@@ -248,9 +249,10 @@ class Core:
             g = self.config.get("guidance", {})
             platforms = g.get("platform_zones", [])
             if coaches and platforms:
-                valid = all(z in by_id and by_id[z]["event"] and not by_id[z]["stale"] for z in platforms)
+                valid = any(z in by_id and by_id[z]["event"] and not by_id[z]["stale"] for z in platforms)
                 if valid and (self.cached is None or now-self.last_guidance >= 1):
-                    waiting = [by_id[z]["event"]["count"] for z in platforms]
+                    waiting = [by_id[z]["event"]["count"] if (z in by_id and by_id[z]["event"] and not by_id[z]["stale"]) else 0.0
+                               for z in platforms]
                     self.cached = guidance(coaches, waiting, g["distances"], self.previous,
                                            g.get("beta", 1), g.get("distance_weight", 0.5), g.get("eta", 0.3))
                     self.previous = self.cached["probabilities"]
@@ -279,7 +281,28 @@ class VideoJobRequest(BaseModel):
     density_kind: str = "student"
     density_weights: str | None = None
     anchor: str = "foot"
-    sample_fps: float = Field(default=10.0, gt=0, le=60)
+    conf: float = Field(default=0.20, gt=0.01, le=1.0)
+    detector_size: int = Field(default=640, ge=320, le=1280)
+    threshold: float = Field(default=0.35, gt=0.05, le=5.0)
+    sample_fps: float = Field(default=12.0, gt=0, le=60)
+    realtime: bool = True
+    loop: bool = True
+    density_overlay: bool = True
+    show_boxes: bool = True
+    use_calibration: bool = True
+
+
+class BatchVideoRequest(BaseModel):
+    channels: dict[str, str]
+    mode: str = "auto"
+    detector: str | None = None
+    density_kind: str = "student"
+    density_weights: str | None = None
+    anchor: str = "foot"
+    conf: float = Field(default=0.20, gt=0.01, le=1.0)
+    detector_size: int = Field(default=640, ge=320, le=1280)
+    threshold: float = Field(default=0.45, gt=0.05, le=5.0)
+    sample_fps: float = Field(default=6.0, gt=0, le=60)
     realtime: bool = True
     loop: bool = True
     density_overlay: bool = True
@@ -309,47 +332,79 @@ def _read_json_if(path):
         return None
 
 
-class VideoRunner:
-    """Thread-safe background inference worker streaming live annotated frames into Core."""
+class ChannelState:
+    def __init__(self, zone_id, kind, capacity, area_m2):
+        self.id = zone_id
+        self.kind = kind
+        self.capacity = capacity
+        self.area_m2 = area_m2
+        self.lock = threading.RLock()
+        self.cond = threading.Condition(self.lock)
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.seq = 0
+        self.latest_jpeg = None
+        self.thumb_b64 = None
+        self.status = {
+            "id": zone_id,
+            "kind": kind,
+            "capacity": capacity,
+            "running": False,
+            "state": "idle",
+            "source": None,
+            "source_name": None,
+            "media_kind": None,
+            "frame": 0,
+            "total_frames": 0,
+            "fps": 0.0,
+            "latency_ms": 0.0,
+            "det_count": 0,
+            "density_count": 0.0,
+            "total_count": 0.0,
+            "occupancy": 0.0,
+            "level": "Less crowded",
+            "active_mode": "detector",
+            "mode": "auto",
+            "density_kind": "student",
+            "error": None,
+            "seq": 0,
+            "job_seq": 0,
+        }
+
+
+class MultiChannelRunner:
+    """Thread-safe multi-camera runner sharing one GPU model pool across all station channels."""
 
     def __init__(self, core, root_dir=None):
         self.core = core
         self.root = Path(root_dir).resolve() if root_dir else Path(__file__).resolve().parents[1]
         self.upload_dir = self.root / "runs" / "uploads"
-        self.lock = threading.RLock()
-        self.cond = threading.Condition(self.lock)
+        self.model_lock = threading.RLock()
+        self.infer_lock = threading.Lock()
         self.model_cache = {}
-        self.stop_event = threading.Event()
-        self.thread = None
-        self.seq = 0
-        self.latest_jpeg = None
-        self.status = {
-            "running": False,
-            "state": "idle",
-            "source": None,
-            "source_name": None,
-            "kind": None,
-            "frame": 0,
-            "total_frames": 0,
-            "fps": 0.0,
-            "latency_ms": 0.0,
-            "total_count": 0.0,
-            "mode": "auto",
-            "density_kind": "student",
-            "error": None,
-            "seq": 0,
+        self.channels = {}
+        self.sync_channels()
+
+    def sync_channels(self):
+        self.stop_all()
+        with self.core.lock:
+            zones = list(self.core.config["zones"])
+        self.channels = {
+            z["id"]: ChannelState(z["id"], z.get("kind", "zone"), z["capacity"], z["area_m2"])
+            for z in zones
         }
 
     def resolve_defaults(self):
         det_candidates = [
-            ("MetroStation YOLO26s (trained)", "models/detector/metro_best.pt"),
-            ("CrowdHuman YOLO26s (re-annotated)", "models/detector/crowd_s_best.pt"),
+            ("CrowdHuman Dense YOLO26s (Best General Recall)", "models/detector/crowd_s_best.pt"),
+            ("MetroStation YOLO26s (Station Sparse Fine-Tuned)", "models/detector/metro_best.pt"),
             ("MetroStation YOLO26s ONNX", "runs/export/detector/onnx_fp32/metro_best.onnx"),
         ]
         den_candidates = [
-            ("Density Student ResNet-18 (.pth)", "student", "models/student/best.pth"),
-            ("Density Student ResNet-18 (.onnx)", "student", "models/student/best.onnx"),
-            ("FIDTM HRNet ShanghaiB", "fidtm", "models/fidtm/ShanghaiB/model_best.pth"),
+            ("CrowdHuman Density Student (Dense Recall, ~17ms)", "student", "models/student_crowd/best.pth"),
+            ("FIDTM HRNet ShanghaiB (Highest Head Accuracy)", "fidtm", "models/fidtm/ShanghaiB/model_best.pth"),
+            ("MetroStation Density Student (.pth)", "student", "models/student/best.pth"),
+            ("MetroStation Density Student (.onnx)", "student", "models/student/best.onnx"),
             ("FIDTM HRNet NWPU", "fidtm", "models/fidtm/NWPU/model_best_nwpu.pth"),
             ("FIDTM HRNet JHU", "fidtm", "models/fidtm/JHU/model_best_jhu.pth"),
             ("FIDTM HRNet QNRF", "fidtm", "models/fidtm/QNRF/model_best_qnrf.pth"),
@@ -371,7 +426,8 @@ class VideoRunner:
                         })
         presets = []
         for pid, lbl, rel in (
-            ("station", "9-Zone Station (Platform + Stairs/Lift/Exit)", "config/station.json"),
+            ("channels", "12-Camera Station (2 Platforms · 2 Stairs · 6 Coaches · 2 Exits)", "config/station_channels.json"),
+            ("station", "9-Zone Single-Camera Station", "config/station.json"),
             ("camera_a", "Homography Calibrated Camera A", "config/camera_a.json"),
             ("full_frame", "Whole-Frame Metro Calibrated", "config/full_frame.json"),
         ):
@@ -393,89 +449,161 @@ class VideoRunner:
         if source.isdecimal():
             return source, f"Webcam #{source}", False
         p = Path(source)
-        if not p.is_absolute():
-            p = (self.root / p).resolve()
-        else:
-            p = p.resolve()
+        p = (self.root / p).resolve() if not p.is_absolute() else p.resolve()
         if not p.is_file():
             raise FileNotFoundError(f"Source file not found: {source}")
         if p.suffix.lower() not in (VIDEO_EXTS | IMAGE_EXTS):
             raise ValueError(f"Unsupported media extension: {p.suffix}")
         return str(p), p.name, p.suffix.lower() in IMAGE_EXTS
 
-    def _get_detector(self, weights, size, conf, anchor):
+    def _get_detector(self, weights):
         from .models import Detector
         w_path = str((self.root / weights).resolve() if not Path(weights).is_absolute() else weights)
         if not Path(w_path).is_file():
             raise FileNotFoundError(f"Detector checkpoint not found: {weights}")
         key = ("detector", w_path)
-        with self.lock:
+        with self.model_lock:
             det = self.model_cache.get(key)
-        if det is None:
-            det = Detector(w_path, "auto", size, conf, anchor)
-            with self.lock:
+            if det is None:
+                det = Detector(w_path, "auto", 640, 0.20, "foot")
                 self.model_cache[key] = det
-        det.size, det.confidence, det.anchor = size, conf, anchor
-        det.reset_tracker()
         return det
 
-    def _get_density(self, kind, weights, size):
+    def _get_density(self, kind, weights, size=640):
         from .models import FIDTM, StudentPredictor
         w_path = str((self.root / weights).resolve() if not Path(weights).is_absolute() else weights)
         if not Path(w_path).is_file():
             raise FileNotFoundError(f"Density checkpoint not found: {weights}")
         key = (kind, w_path, size)
-        with self.lock:
+        with self.model_lock:
             model = self.model_cache.get(key)
-        if model is None:
-            model = FIDTM(w_path, "auto", size) if kind == "fidtm" else StudentPredictor(w_path, "auto", size)
-            with self.lock:
+            if model is None:
+                model = FIDTM(w_path, "auto", size) if kind == "fidtm" else StudentPredictor(w_path, "auto", size)
                 self.model_cache[key] = model
         return model
 
-    def _publish_frame(self, out_bgr, updates):
+    def _publish_frame(self, ch: ChannelState, out_bgr, updates):
         import cv2
         ok, encoded = cv2.imencode(".jpg", out_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
         if not ok:
             return
         jpg = encoded.tobytes()
-        with self.cond:
-            self.latest_jpeg = jpg
-            self.seq += 1
-            self.status.update(updates)
-            self.status["seq"] = self.seq
-            self.cond.notify_all()
+        h, w = out_bgr.shape[:2]
+        if w > 480:
+            tw = 480
+            th = max(1, round(h * tw / w))
+            thumb = cv2.resize(out_bgr, (tw, th), interpolation=cv2.INTER_AREA)
+            ok_t, enc_t = cv2.imencode(".jpg", thumb, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            tb64 = base64.b64encode(enc_t.tobytes()).decode("ascii") if ok_t else base64.b64encode(jpg).decode("ascii")
+        else:
+            tb64 = base64.b64encode(jpg).decode("ascii")
+        with ch.cond:
+            ch.latest_jpeg = jpg
+            ch.thumb_b64 = tb64
+            ch.seq += 1
+            ch.status.update(updates)
+            ch.status["seq"] = ch.seq
+            ch.status["job_seq"] = ch.status.get("job_seq", 0) + 1
+            ch.cond.notify_all()
 
-    def snapshot_status(self):
-        with self.lock:
-            return dict(self.status)
+    def _get_channel(self, channel_id):
+        ch = self.channels.get(channel_id)
+        if ch is None:
+            raise ValueError(f"Unknown channel: {channel_id}")
+        return ch
 
-    def wait_frame(self, last_seq, timeout=0.5):
-        with self.cond:
-            if self.seq == last_seq:
-                self.cond.wait(timeout=timeout)
-            return self.seq, self.latest_jpeg, bool(self.status["running"])
+    def default_channel_id(self):
+        return next(iter(self.channels))
 
-    def stop(self):
+    def snapshot_statuses(self):
+        out = {}
+        for cid, ch in self.channels.items():
+            with ch.lock:
+                out[cid] = dict(ch.status)
+        return out
+
+    def snapshot_status(self, channel_id=None):
+        cid = channel_id or self.default_channel_id()
+        ch = self._get_channel(cid)
+        with ch.lock:
+            return dict(ch.status)
+
+    def wait_frame(self, channel_id, last_seq, timeout=0.5):
+        cid = channel_id or self.default_channel_id()
+        ch = self._get_channel(cid)
+        with ch.cond:
+            if ch.seq == last_seq:
+                ch.cond.wait(timeout=timeout)
+            return ch.seq, ch.latest_jpeg, bool(ch.status["running"])
+
+    def collect_changed_frames(self, last_seqs):
+        frames = {}
+        statuses = {}
+        for cid, ch in self.channels.items():
+            with ch.lock:
+                statuses[cid] = dict(ch.status)
+                if ch.thumb_b64 is not None and ch.seq != last_seqs.get(cid, -1):
+                    frames[cid] = {"seq": ch.seq, "jpg": ch.thumb_b64, "status": statuses[cid]}
+                    last_seqs[cid] = ch.seq
+        return frames, statuses
+
+    def stop_channel(self, channel_id):
+        ch = self._get_channel(channel_id)
         thread = None
-        with self.cond:
-            self.stop_event.set()
-            thread = self.thread
-            self.cond.notify_all()
+        with ch.cond:
+            ch.stop_event.set()
+            thread = ch.thread
+            ch.cond.notify_all()
         if thread is not None and thread.is_alive():
             thread.join(timeout=5.0)
-        with self.cond:
-            self.thread = None
-            self.status["running"] = False
-            if self.status["state"] == "running":
-                self.status["state"] = "stopped"
-            self.cond.notify_all()
+        with ch.cond:
+            ch.thread = None
+            ch.status["running"] = False
+            if ch.status["state"] == "running":
+                ch.status["state"] = "stopped"
+            ch.cond.notify_all()
+        return self.snapshot_status(channel_id)
 
-    def start(self, job: VideoJobRequest):
+    def stop_all(self):
+        threads = []
+        for ch in self.channels.values():
+            with ch.cond:
+                ch.stop_event.set()
+                if ch.thread is not None and ch.thread.is_alive():
+                    threads.append((ch, ch.thread))
+                ch.cond.notify_all()
+        for ch, t in threads:
+            t.join(timeout=5.0)
+        for ch in self.channels.values():
+            with ch.cond:
+                ch.thread = None
+                ch.status["running"] = False
+                if ch.status["state"] == "running":
+                    ch.status["state"] = "stopped"
+                ch.cond.notify_all()
+
+    def _channel_config(self, channel_id, full_config_mode=False):
+        with self.core.lock:
+            cfg = json.loads(json.dumps(self.core.config))
+        if full_config_mode or len(cfg["zones"]) == 1:
+            return cfg
+        z = next((item for item in cfg["zones"] if item["id"] == channel_id), None)
+        if z is None:
+            raise ValueError(f"Zone not found for channel {channel_id}")
+        z = dict(z)
+        # Each dedicated channel camera observes its full frame.
+        z["polygon"] = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        lines = [l for l in cfg.get("lines", []) if l.get("zone") == channel_id]
+        return {"station": cfg["station"], "zones": [z], "lines": lines}
+
+    def start(self, job: VideoJobRequest, channel_id=None, full_config_mode=False):
         from types import SimpleNamespace
         from .run import Pipeline
 
-        self.stop()
+        cid = channel_id or self.default_channel_id()
+        ch = self._get_channel(cid)
+        self.stop_channel(cid)
+
         defaults = self.resolve_defaults()
         src_val, src_name, is_image = self._resolve_source(job.source)
         mode = job.mode if job.mode in ("auto", "detector", "density") else "auto"
@@ -495,19 +623,17 @@ class VideoRunner:
         if mode != "detector" and not den_path:
             raise ValueError("No density weights found on disk")
 
+        active_config = self._channel_config(cid, full_config_mode=full_config_mode)
+
         calib_path = None
         if job.use_calibration:
             cand = defaults["calibrations"].get(den_kind)
             if cand:
                 calib_data = _read_json_if(self.root / cand)
-                with self.core.lock:
-                    station_zones = set(self.core.zones)
-                    station_id = self.core.station
-                if calib_data and set(calib_data.get(station_id, {})) & station_zones:
+                station_id = active_config["station"]
+                zone_ids = {z["id"] for z in active_config["zones"]}
+                if calib_data and set(calib_data.get(station_id, {})) & zone_ids:
                     calib_path = str((self.root / cand).resolve())
-
-        with self.core.lock:
-            active_config = json.loads(json.dumps(self.core.config))
 
         args = SimpleNamespace(
             mode=mode,
@@ -516,44 +642,50 @@ class VideoRunner:
             density_weights=den_path,
             device="auto",
             density_device=None,
-            detector_size=640,
+            detector_size=job.detector_size,
             density_size=640,
             tile_size=0,
             ort_provider="auto",
             trt_cache=None,
-            conf=0.25,
+            conf=job.conf,
             anchor=job.anchor if job.anchor in ("foot", "center") else "foot",
-            threshold=0.8,
-            margin=0.15,
-            alpha=0.35,
-            probe_interval=1.5,
+            threshold=job.threshold,
+            margin=0.10,
+            alpha=0.45,
+            probe_interval=1.0,
             calibration=calib_path,
             density_overlay=job.density_overlay and mode != "detector",
             headway=None,
         )
 
-        det_model = self._get_detector(det_path, 640, 0.25, args.anchor) if mode != "density" else None
+        det_model = self._get_detector(det_path) if mode != "density" else None
         den_model = self._get_density(den_kind, den_path, 640) if mode != "detector" else None
         pipe = Pipeline(args, active_config, detector_model=det_model, density_model=den_model)
 
-        self.stop_event.clear()
-        with self.cond:
-            self.status.update({
+        ch.stop_event.clear()
+        with ch.cond:
+            ch.status.update({
                 "running": True,
                 "state": "starting",
                 "source": src_val,
                 "source_name": src_name,
-                "kind": "image" if is_image else "video",
+                "media_kind": "image" if is_image else "video",
                 "frame": 0,
                 "total_frames": 1 if is_image else 0,
                 "fps": 0.0,
                 "latency_ms": 0.0,
+                "det_count": 0,
+                "density_count": 0.0,
                 "total_count": 0.0,
+                "occupancy": 0.0,
+                "level": "Less crowded",
+                "active_mode": mode,
                 "mode": mode,
                 "density_kind": den_kind,
                 "error": None,
+                "job_seq": 0,
             })
-            self.cond.notify_all()
+            ch.cond.notify_all()
 
         def worker():
             import cv2
@@ -564,14 +696,23 @@ class VideoRunner:
             try:
                 if is_image:
                     frame = read_image(src_val)
-                    events, dets, heat = pipe.process(frame, 0.0, still=True)
+                    with self.infer_lock:
+                        if det_model is not None:
+                            det_model.size, det_model.confidence, det_model.anchor = job.detector_size, job.conf, args.anchor
+                        events, dets, heat = pipe.process(frame, 0.0, still=True)
                     self.core.ingest_many([Event(**ev) for ev in events])
                     out = draw(frame, active_config, events, dets, heat, job.show_boxes)
                     lat = events[0]["latency_ms"] if events else 0.0
                     total_c = round(sum(e["count"] for e in events), 1)
-                    self._publish_frame(out, {
+                    den_c = round(sum((e.get("raw_density") or 0.0) for e in events), 1)
+                    occ = round(max((e["occupancy"] for e in events), default=0.0), 1)
+                    lvl = events[0]["level"] if events else "Less crowded"
+                    amode = events[0]["mode"] if events else mode
+                    self._publish_frame(ch, out, {
                         "running": False, "state": "completed", "frame": 1, "total_frames": 1,
-                        "fps": round(1000.0 / max(1.0, lat), 1), "latency_ms": lat, "total_count": total_c,
+                        "fps": round(1000.0 / max(1.0, lat), 1), "latency_ms": lat,
+                        "det_count": len(dets), "density_count": den_c, "total_count": total_c,
+                        "occupancy": occ, "level": lvl, "active_mode": amode,
                     })
                     return
 
@@ -587,9 +728,10 @@ class VideoRunner:
                 index = 0
                 next_sample = 0.0
                 last_ingest = -1e9
+                last_den_c = 0.0
                 ema_fps = 0.0
 
-                while not self.stop_event.is_set():
+                while not ch.stop_event.is_set():
                     ok, frame = cap.read()
                     if not ok:
                         if job.loop and not is_cam and total_frames > 0:
@@ -597,8 +739,7 @@ class VideoRunner:
                             index = 0
                             next_sample = 0.0
                             start_t = time.monotonic()
-                            if det_model is not None:
-                                det_model.reset_tracker()
+                            pipe.tracker.reset()
                             continue
                         break
                     clock = (time.monotonic() - start_t) if is_cam else (index / src_fps)
@@ -608,12 +749,15 @@ class VideoRunner:
                     next_sample = clock + 1.0 / sample_fps
                     if job.realtime and not is_cam:
                         wait_s = (start_t + clock) - time.monotonic()
-                        if wait_s > 0 and self.stop_event.wait(min(wait_s, 0.25)):
+                        if wait_s > 0 and ch.stop_event.wait(min(wait_s, 0.25)):
                             break
                     t0 = time.perf_counter()
-                    events, dets, heat = pipe.process(frame, clock)
+                    with self.infer_lock:
+                        if det_model is not None:
+                            det_model.size, det_model.confidence, det_model.anchor = job.detector_size, job.conf, args.anchor
+                        events, dets, heat = pipe.process(frame, clock)
                     now_m = time.monotonic()
-                    if now_m - last_ingest >= 0.5:
+                    if now_m - last_ingest >= 0.35:
                         self.core.ingest_many([Event(**ev) for ev in events])
                         last_ingest = now_m
                     out = draw(frame, active_config, events, dets, heat, job.show_boxes)
@@ -622,43 +766,98 @@ class VideoRunner:
                     ema_fps = inst_fps if ema_fps == 0 else 0.7 * ema_fps + 0.3 * inst_fps
                     lat = events[0]["latency_ms"] if events else round(dt * 1000, 1)
                     total_c = round(sum(e["count"] for e in events), 1)
-                    self._publish_frame(out, {
+                    if any(e.get("raw_density") is not None for e in events):
+                        last_den_c = round(sum((e.get("raw_density") or 0.0) for e in events), 1)
+                    occ = round(max((e["occupancy"] for e in events), default=0.0), 1)
+                    lvl = events[0]["level"] if events else "Less crowded"
+                    amode = events[0]["mode"] if events else mode
+                    self._publish_frame(ch, out, {
                         "running": True,
                         "state": "running",
                         "frame": index,
                         "total_frames": total_frames,
                         "fps": round(ema_fps, 1),
                         "latency_ms": lat,
+                        "det_count": len(dets),
+                        "density_count": last_den_c,
                         "total_count": total_c,
+                        "occupancy": occ,
+                        "level": lvl,
+                        "active_mode": amode,
                     })
 
-                with self.cond:
-                    self.status["running"] = False
-                    if self.status["state"] in ("running", "starting"):
-                        self.status["state"] = "stopped" if self.stop_event.is_set() else "completed"
-                    self.cond.notify_all()
+                with ch.cond:
+                    ch.status["running"] = False
+                    if ch.status["state"] in ("running", "starting"):
+                        ch.status["state"] = "stopped" if ch.stop_event.is_set() else "completed"
+                    ch.cond.notify_all()
             except Exception as exc:
-                with self.cond:
-                    self.status["running"] = False
-                    self.status["state"] = "error"
-                    self.status["error"] = str(exc)
-                    self.cond.notify_all()
+                with ch.cond:
+                    ch.status["running"] = False
+                    ch.status["state"] = "error"
+                    ch.status["error"] = str(exc)
+                    ch.cond.notify_all()
             finally:
                 if cap is not None:
                     cap.release()
 
-        self.thread = threading.Thread(target=worker, daemon=True)
-        self.thread.start()
-        return self.snapshot_status()
+        ch.thread = threading.Thread(target=worker, daemon=True)
+        ch.thread.start()
+        return self.snapshot_status(cid)
+
+    def start_batch(self, batch: BatchVideoRequest):
+        if not batch.channels:
+            raise ValueError("No channels specified")
+        for cid in batch.channels:
+            self._get_channel(cid)
+        eff_fps = min(batch.sample_fps, 5.0) if len(batch.channels) >= 4 else batch.sample_fps
+        results = {}
+        for cid, source in batch.channels.items():
+            req = VideoJobRequest(
+                source=source,
+                mode=batch.mode,
+                detector=batch.detector,
+                density_kind=batch.density_kind,
+                density_weights=batch.density_weights,
+                anchor=batch.anchor,
+                conf=batch.conf,
+                detector_size=batch.detector_size,
+                threshold=batch.threshold,
+                sample_fps=eff_fps,
+                realtime=batch.realtime,
+                loop=batch.loop,
+                density_overlay=batch.density_overlay,
+                show_boxes=batch.show_boxes,
+                use_calibration=batch.use_calibration,
+            )
+            results[cid] = self.start(req, channel_id=cid)
+        return results
 
 
-def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_port=1883):
+def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_port=1883, bmrcl_path=None):
     config = load_station(config_path)
     artifact = load_forecaster(forecast_path) if forecast_path else None
     store = Store(db_path)
     core = Core(config, store, artifact)
-    runner = VideoRunner(core)
+    runner = MultiChannelRunner(core)
     web = Path(__file__).parent/"web"
+
+    bmrcl_target = Path(bmrcl_path) if bmrcl_path else (runner.root / "models/forecast/bmrcl_forecast.joblib")
+    bmrcl_cache = {"mtime": None, "artifact": None}
+    bmrcl_lock = threading.Lock()
+
+    def get_bmrcl_artifact():
+        from .bmrcl import load_bmrcl_artifact
+        with bmrcl_lock:
+            if not bmrcl_target.is_file():
+                bmrcl_cache["mtime"] = None
+                bmrcl_cache["artifact"] = None
+                return None
+            mt = bmrcl_target.stat().st_mtime
+            if bmrcl_cache["mtime"] != mt or bmrcl_cache["artifact"] is None:
+                bmrcl_cache["artifact"] = load_bmrcl_artifact(bmrcl_target)
+                bmrcl_cache["mtime"] = mt
+            return bmrcl_cache["artifact"]
 
     @asynccontextmanager
     async def lifespan(app):
@@ -678,7 +877,7 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
             client.connect_async(mqtt_host, mqtt_port, 30)
             client.loop_start()
         yield
-        runner.stop()
+        runner.stop_all()
         if client:
             client.loop_stop()
             client.disconnect()
@@ -706,12 +905,14 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
         return {
             **runner.resolve_defaults(),
             "active_config": station_info,
+            "channels": runner.snapshot_statuses(),
             "video": runner.snapshot_status(),
         }
 
     @app.post("/api/config/preset")
     def switch_preset(req: ConfigPresetRequest):
         mapping = {
+            "channels": runner.root / "config" / "station_channels.json",
             "station": runner.root / "config" / "station.json",
             "camera_a": runner.root / "config" / "camera_a.json",
             "full_frame": runner.root / "config" / "full_frame.json",
@@ -719,19 +920,19 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
         target = mapping.get(req.preset)
         if target is None or not target.is_file():
             raise HTTPException(404, "Unknown station preset")
-        runner.stop()
+        runner.stop_all()
         core.set_config(load_station(target))
+        runner.sync_channels()
         return {"preset": req.preset, "station": core.station, "zones": list(core.zones)}
 
-    @app.post("/api/video/upload")
-    async def upload_video(request: Request, filename: str = "upload.mp4"):
+    async def _save_upload(request: Request, filename: str):
         import re
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(filename).name) or "upload.mp4"
         ext = Path(safe).suffix.lower()
         if ext not in (VIDEO_EXTS | IMAGE_EXTS):
             raise HTTPException(400, f"Unsupported media type: {ext}")
         runner.upload_dir.mkdir(parents=True, exist_ok=True)
-        target = runner.upload_dir / f"{int(time.time())}_{safe}"
+        target = runner.upload_dir / f"{int(time.time() * 1000)}_{safe}"
         total = 0
         limit = 512 * 1024 * 1024
         try:
@@ -750,16 +951,28 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
             raise HTTPException(400, "Empty upload")
         return {"name": target.name, "path": str(target), "size_mb": round(total / (1024 * 1024), 2)}
 
+    @app.post("/api/video/upload")
+    async def upload_video(request: Request, filename: str = "upload.mp4"):
+        return await _save_upload(request, filename)
+
+    @app.post("/api/channels/{channel_id}/upload")
+    async def upload_channel_video(channel_id: str, request: Request, filename: str = "upload.mp4"):
+        if channel_id not in runner.channels:
+            raise HTTPException(404, f"Unknown channel: {channel_id}")
+        info = await _save_upload(request, filename)
+        info["channel_id"] = channel_id
+        return info
+
     @app.post("/api/video/start")
     def start_video(req: VideoJobRequest):
         try:
-            return runner.start(req)
+            return runner.start(req, full_config_mode=True)
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/video/stop")
     def stop_video():
-        runner.stop()
+        runner.stop_all()
         return runner.snapshot_status()
 
     @app.get("/api/video/status")
@@ -768,7 +981,7 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
 
     @app.get("/api/video/frame.jpg")
     def video_frame():
-        _, jpg, _ = runner.wait_frame(-1, timeout=0.01)
+        _, jpg, _ = runner.wait_frame(None, -1, timeout=0.01)
         if not jpg:
             raise HTTPException(404, "No processed frame available yet")
         return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -778,7 +991,7 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
         async def generate():
             prev_seq = -1
             while True:
-                new_seq, jpg, running = await asyncio.to_thread(runner.wait_frame, prev_seq, 0.5)
+                new_seq, jpg, running = await asyncio.to_thread(runner.wait_frame, None, prev_seq, 0.5)
                 if jpg and new_seq != prev_seq:
                     prev_seq = new_seq
                     yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
@@ -786,6 +999,80 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
                 elif not running:
                     await asyncio.sleep(0.2)
         return StreamingResponse(generate(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    @app.get("/api/channels/status")
+    def channels_status():
+        return runner.snapshot_statuses()
+
+    @app.post("/api/channels/start-batch")
+    def start_channels_batch(req: BatchVideoRequest):
+        try:
+            return runner.start_batch(req)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/channels/stop-all")
+    def stop_all_channels():
+        runner.stop_all()
+        return runner.snapshot_statuses()
+
+    @app.post("/api/channels/{channel_id}/start")
+    def start_channel(channel_id: str, req: VideoJobRequest):
+        try:
+            return runner.start(req, channel_id=channel_id)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/channels/{channel_id}/stop")
+    def stop_channel(channel_id: str):
+        try:
+            return runner.stop_channel(channel_id)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.get("/api/channels/{channel_id}/frame.jpg")
+    def channel_frame(channel_id: str):
+        try:
+            _, jpg, _ = runner.wait_frame(channel_id, -1, timeout=0.01)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if not jpg:
+            raise HTTPException(404, "No processed frame available yet")
+        return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/channels/{channel_id}/stream")
+    async def channel_stream(channel_id: str):
+        if channel_id not in runner.channels:
+            raise HTTPException(404, f"Unknown channel: {channel_id}")
+        async def generate():
+            prev_seq = -1
+            while True:
+                new_seq, jpg, running = await asyncio.to_thread(runner.wait_frame, channel_id, prev_seq, 0.5)
+                if jpg and new_seq != prev_seq:
+                    prev_seq = new_seq
+                    yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                           str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                elif not running:
+                    await asyncio.sleep(0.2)
+        return StreamingResponse(generate(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    @app.websocket("/ws/live")
+    async def ws_live(ws: WebSocket):
+        await ws.accept()
+        last_seqs = {}
+        last_state_at = 0.0
+        try:
+            while True:
+                frames, statuses = runner.collect_changed_frames(last_seqs)
+                now = time.monotonic()
+                payload = {"frames": frames, "channels": statuses}
+                if frames or (now - last_state_at >= 0.6):
+                    payload["state"] = core.snapshot()
+                    last_state_at = now
+                await ws.send_json(payload)
+                await asyncio.sleep(0.12)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
 
     @app.get("/api/benchmarks")
     def benchmarks():
@@ -814,6 +1101,7 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
             "calibration_fidtm": _read_json_if(root / "models/calibration_metro.metrics.json"),
             "calibration_student": _read_json_if(root / "models/calibration_metro_student.metrics.json"),
             "forecast": forecast_metrics,
+            "bmrcl_forecast": _read_json_if(root / "models/forecast/bmrcl_forecast.metrics.json"),
             "simulation": _read_json_if(root / "runs/simulation.json"),
         }
 
@@ -833,13 +1121,56 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
 
     @app.get("/api/network/route")
     def network_route(start: str, end: str):
+        from .bmrcl import norm_station
         from .network import read_csv, route
         nodes_p = runner.root / "data/raw/network/bengaluru_metro_nodes.csv"
         edges_p = runner.root / "data/raw/network/bengaluru_metro_edges.csv"
         if not nodes_p.is_file() or not edges_p.is_file():
             raise HTTPException(404, "Network CSV files not found")
+        nodes = read_csv(nodes_p)
+        alias_map = {}
+        for n in nodes:
+            cname = n["station_name"].strip()
+            for cand in [cname, n["station_code"], *n.get("alt_names", "").split("|")]:
+                if cand.strip():
+                    alias_map[norm_station(cand)] = cname
         try:
-            return route(read_csv(nodes_p), read_csv(edges_p), start, end)
+            return route(nodes, read_csv(edges_p), alias_map.get(norm_station(start), start),
+                         alias_map.get(norm_station(end), end))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/passenger/route-forecast")
+    def passenger_route_forecast(start: str, end: str, hour: int | None = None,
+                                 day_type: str = "auto", headway: float | None = None):
+        from .bmrcl import evaluate_passenger_journey
+        from .network import read_csv
+        if hour is not None and not (0 <= hour <= 23):
+            raise HTTPException(400, "hour must be in 0..23")
+        if headway is not None and headway <= 0:
+            raise HTTPException(400, "headway must be positive")
+        if day_type not in ("auto", "weekday", "weekend"):
+            raise HTTPException(400, "day_type must be auto, weekday, or weekend")
+        nodes_p = runner.root / "data/raw/network/bengaluru_metro_nodes.csv"
+        edges_p = runner.root / "data/raw/network/bengaluru_metro_edges.csv"
+        if not nodes_p.is_file() or not edges_p.is_file():
+            raise HTTPException(404, "Network CSV files not found")
+        snap = core.snapshot()
+        with core.lock:
+            cfg = dict(core.config)
+        try:
+            return evaluate_passenger_journey(
+                get_bmrcl_artifact(),
+                read_csv(nodes_p),
+                read_csv(edges_p),
+                cfg,
+                snap,
+                start,
+                end,
+                hour=hour,
+                day_type=day_type,
+                headway_min=headway,
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -912,15 +1243,32 @@ def create_app(config_path, db_path, forecast_path=None, mqtt_host=None, mqtt_po
     return app
 
 
+def create_default_app():
+    import os
+    default_cfg = "config/station_channels.json" if Path("config/station_channels.json").is_file() else "config/station.json"
+    cfg = os.environ.get("SARATHI_CONFIG", default_cfg)
+    db = os.environ.get("SARATHI_DB", "runs/core.sqlite3")
+    forecast = os.environ.get("SARATHI_FORECAST")
+    if not forecast:
+        for cand in ("models/forecast/forecast.joblib", "models/forecast/synthetic_demo.joblib"):
+            if Path(cand).is_file():
+                forecast = cand
+                break
+    return create_app(cfg, db, forecast, os.environ.get("SARATHI_MQTT_HOST"), int(os.environ.get("SARATHI_MQTT_PORT", "1883")))
+
+
 def main():
+    import os
     import uvicorn
+    default_cfg = "config/station_channels.json" if Path("config/station_channels.json").is_file() else "config/station.json"
     p = argparse.ArgumentParser()
-    p.add_argument("--config", default="config/station.json")
-    p.add_argument("--db", default="runs/core.sqlite3")
+    p.add_argument("--config", default=os.environ.get("SARATHI_CONFIG", default_cfg))
+    p.add_argument("--db", default=os.environ.get("SARATHI_DB", "runs/core.sqlite3"))
     p.add_argument("--forecast")
-    p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--mqtt-host")
-    p.add_argument("--mqtt-port", type=int, default=1883)
+    p.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    p.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
+    p.add_argument("--mqtt-host", default=os.environ.get("SARATHI_MQTT_HOST"))
+    p.add_argument("--mqtt-port", type=int, default=int(os.environ.get("SARATHI_MQTT_PORT", "1883")))
     a = p.parse_args()
     forecast = a.forecast
     if not forecast:
@@ -929,7 +1277,7 @@ def main():
                 forecast = cand
                 break
     uvicorn.run(create_app(a.config, a.db, forecast, a.mqtt_host, a.mqtt_port),
-                host="127.0.0.1", port=a.port)
+                host=a.host, port=a.port)
 
 
 if __name__ == "__main__":

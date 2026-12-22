@@ -1,0 +1,44 @@
+{
+  "station": "METRO_MAIN",
+  "description": "12-camera station layout: 2 platforms, 2 staircases, 6 live coach feeds, and 2 exits/corridors.",
+  "zones": [
+    {"id": "platform_1", "kind": "platform", "capacity": 60, "area_m2": 35, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "platform_2", "kind": "platform", "capacity": 60, "area_m2": 35, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "staircase_1", "kind": "staircase", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "staircase_2", "kind": "staircase", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "coach_1", "kind": "coach", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "coach_2", "kind": "coach", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "coach_3", "kind": "coach", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "coach_4", "kind": "coach", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "coach_5", "kind": "coach", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "coach_6", "kind": "coach", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "exit_1", "kind": "corridor", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]},
+    {"id": "exit_2", "kind": "corridor", "capacity": 40, "area_m2": 20, "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]}
+  ],
+  "alternatives": {
+    "platform_1": ["platform_2"],
+    "platform_2": ["platform_1"],
+    "staircase_1": ["staircase_2"],
+    "staircase_2": ["staircase_1"],
+    "exit_1": ["exit_2"],
+    "exit_2": ["exit_1"]
+  },
+  "guidance": {
+    "platform_zones": ["platform_1", "platform_2"],
+    "distances": [
+      [0, 1, 2, 3, 4, 5],
+      [5, 4, 3, 2, 1, 0]
+    ],
+    "beta": 1.0,
+    "distance_weight": 0.5,
+    "eta": 0.3,
+    "coaches": [
+      {"id": "coach_1", "capacity": 40, "load": 15, "alight_rate": 0.25},
+      {"id": "coach_2", "capacity": 40, "load": 15, "alight_rate": 0.25},
+      {"id": "coach_3", "capacity": 40, "load": 15, "alight_rate": 0.25},
+      {"id": "coach_4", "capacity": 40, "load": 15, "alight_rate": 0.25},
+      {"id": "coach_5", "capacity": 40, "load": 15, "alight_rate": 0.25},
+      {"id": "coach_6", "capacity": 40, "load": 15, "alight_rate": 0.25}
+    ]
+  }
+}

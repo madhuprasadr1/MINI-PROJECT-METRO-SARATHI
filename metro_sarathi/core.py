@@ -95,7 +95,21 @@ def guidance(coaches, waiting, distances, previous=None, beta=1.0, distance_weig
     if not coaches or not 0 < eta <= 1 or beta <= 0:
         raise ValueError("Invalid guidance parameters")
     ebc = [effective_capacity(c["capacity"], c["load"], c["alight_rate"]) for c in coaches]
-    pressure = [max(0, waiting[i]) / max(v, 1e-6) for i, v in enumerate(ebc)]
+    if len(waiting) == len(coaches):
+        coach_waiting = [max(0.0, float(w)) for w in waiting]
+    elif len(waiting) == len(distances) and distances:
+        coach_waiting = [0.0] * len(coaches)
+        for z, row in enumerate(distances):
+            if len(row) != len(coaches):
+                raise ValueError("Distance matrix has wrong width")
+            weights = [math.exp(-max(0.0, float(d))) for d in row]
+            wsum = sum(weights) or 1.0
+            wz = max(0.0, float(waiting[z]))
+            for i, w in enumerate(weights):
+                coach_waiting[i] += wz * (w / wsum)
+    else:
+        raise ValueError("Waiting counts must match coaches or platform zones")
+    pressure = [coach_waiting[i] / max(v, 1e-6) for i, v in enumerate(ebc)]
     result = []
     for z, row in enumerate(distances):
         if len(row) != len(coaches):

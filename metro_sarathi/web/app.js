@@ -60,7 +60,7 @@ let workspaceData = null;
 let selected = "platform_1";
 let seriesTimer = 0;
 let lastSeries = [];
-let streamActive = false;
+let channelUI = {};  // cid -> DOM refs & assigned source
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -74,7 +74,11 @@ const svgEl = (tag, attrs = {}) => {
   return n;
 };
 const tone = level => ({ "Less crowded": "less", "Moderate": "moderate", "Crowded": "crowded" }[level] || "stale");
-const pretty = s => String(s || "").replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
+const pretty = s => {
+  if (s === "exit_1") return "Exit / Corridor 1";
+  if (s === "exit_2") return "Exit / Corridor 2";
+  return String(s || "").replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
+};
 const panel = title => {
   const p = el("section", "panel");
   if (title) p.append(el("h2", "", title));
@@ -103,13 +107,13 @@ language.onchange = () => {
 const studioEl = document.querySelector("#studio");
 const content = document.querySelector("#content");
 
-// ---------- Persistent Drag & Drop Video Studio (Staff View) ----------
+// ---------- Multi-Camera Studio Settings ----------
 const studioState = {
-  selectedSource: "",
   mode: "auto",
-  densityIdx: 0,
   anchor: "foot",
-  sampleFps: 10,
+  conf: 0.20,
+  detectorSize: 640,
+  sampleFps: 6,
   showBoxes: true,
   densityOverlay: true,
   useCalibration: true,
@@ -117,122 +121,522 @@ const studioState = {
   loop: true
 };
 
-function initPlatformControls(coaches) {
-  if (active !== "platform" || !coaches?.length || studioEl.dataset.ready === "platform") return;
-  studioEl.dataset.ready = "platform";
-  studioEl.classList.remove("hidden");
-  const opPanel = panel("Operator Train Load Override (Live Demo)");
-  const formGrid = el("div", "grid");
-  const inputs = coaches.map(c => {
-    const box = el("div", "card");
-    box.append(el("h3", "", pretty(c.id) + ` (cap ${c.capacity})`));
-    const f1 = el("div", "field"); f1.style.marginTop = "8px";
-    f1.append(el("label", "", "Load"));
-    const inpL = el("input"); inpL.type = "number"; inpL.min = "0"; inpL.max = String(c.capacity * 2); inpL.value = String(Math.round(c.load));
-    f1.append(inpL);
-    const f2 = el("div", "field"); f2.style.marginTop = "8px";
-    f2.append(el("label", "", "Alight Rate (0-1)"));
-    const inpA = el("input"); inpA.type = "number"; inpA.min = "0"; inpA.max = "1"; inpA.step = "0.05"; inpA.value = String(c.alight_rate);
-    f2.append(inpA);
-    box.append(f1, f2);
-    formGrid.append(box);
-    return { id: c.id, capacity: c.capacity, inpL, inpA };
-  });
-  const btnRow = el("div", "actions");
-  const updBtn = el("button", "btn-primary", "Update Train Coach Feed");
-  const opMsg = el("span", "muted");
-  updBtn.onclick = async () => {
-    const payload = inputs.map(x => ({
-      id: x.id,
-      capacity: x.capacity,
-      load: Math.max(0, Number(x.inpL.value) || 0),
-      alight_rate: Math.min(1, Math.max(0, Number(x.inpA.value) || 0))
-    }));
-    const res = await fetch("/api/train", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    opMsg.textContent = res.ok ? "Updated coach telemetry!" : "Update failed";
-    opMsg.className = res.ok ? "less" : "crowded";
+function currentSettingsPayload() {
+  const selDet = document.querySelector("#sel-detector");
+  const selDen = document.querySelector("#sel-density");
+  const denObj = workspaceData?.densities?.[Number(selDen?.value || 0)] || null;
+  return {
+    mode: studioState.mode,
+    detector: selDet?.value || null,
+    density_kind: denObj?.kind || "student",
+    density_weights: denObj?.path || null,
+    anchor: studioState.anchor,
+    conf: studioState.conf,
+    detector_size: studioState.detectorSize,
+    sample_fps: studioState.sampleFps,
+    realtime: studioState.realtime,
+    loop: studioState.loop,
+    density_overlay: studioState.densityOverlay,
+    show_boxes: studioState.showBoxes,
+    use_calibration: studioState.useCalibration
   };
-  btnRow.append(updBtn, opMsg);
-  opPanel.append(formGrid, btnRow);
-  studioEl.replaceChildren(opPanel);
+}
+
+function buildChannelCard(cid, meta) {
+  const isExit = cid.startsWith("exit_") || meta.kind === "corridor";
+  const card = el("article", "channel-card" + (isExit ? " is-exit" : ""));
+  card.dataset.channel = cid;
+
+  const head = el("div", "channel-head");
+  const titleWrap = el("div");
+  titleWrap.append(el("strong", "", pretty(cid)), el("small", "", ` · cap ${meta.capacity}`));
+  const headRight = el("div", "channel-head-badges");
+  if (isExit) headRight.append(el("span", "line-tag exit", "Corridor"));
+  const badge = el("span", "badge stale", "Idle");
+  headRight.append(badge);
+  head.append(titleWrap, headRight);
+
+  const stage = el("div", "channel-stage");
+  const img = el("img", "hidden");
+  img.alt = `${pretty(cid)} live stream`;
+  const hint = el("div", "channel-drop-hint");
+  hint.innerHTML = `<strong>Drop Video / Image for ${pretty(cid)}</strong><span>or click to upload MP4 / JPG</span>`;
+  const fileInp = el("input");
+  fileInp.type = "file";
+  fileInp.accept = "video/*,image/*";
+  fileInp.className = "hidden";
+  stage.append(img, hint, fileInp);
+
+  stage.onclick = () => fileInp.click();
+  fileInp.onchange = () => {
+    if (fileInp.files?.length) uploadAndStartChannel(cid, fileInp.files[0]);
+  };
+  card.ondragover = e => { e.preventDefault(); card.classList.add("dragover"); };
+  card.ondragleave = () => card.classList.remove("dragover");
+  card.ondrop = e => {
+    e.preventDefault();
+    card.classList.remove("dragover");
+    if (e.dataTransfer.files?.length) uploadAndStartChannel(cid, e.dataTransfer.files[0]);
+  };
+
+  const foot = el("div", "channel-foot");
+  const stats = el("div", "channel-stats");
+  const mkStat = (lbl, init) => {
+    const d = el("div");
+    const sp = el("span", "", lbl);
+    const st = el("strong", "", init);
+    d.append(sp, st);
+    stats.append(d);
+    return st;
+  };
+  const sBoxes = mkStat("Boxes", "0");
+  const sDen = mkStat("Density", "0");
+  const sActive = mkStat("Count", "0");
+  const sFps = mkStat("Mode / FPS", "—");
+
+  const actions = el("div", "channel-actions");
+  const selSrc = el("select");
+  const opt0 = el("option", "", "Select sample or drop file...");
+  opt0.value = "";
+  selSrc.append(opt0);
+
+  const btnGo = el("button", "btn-primary btn-sm", "Start");
+  const btnStop = el("button", "btn-danger btn-sm", "Stop");
+
+  selSrc.onchange = () => {
+    if (channelUI[cid]) channelUI[cid].source = selSrc.value;
+    if (selSrc.value) startOneChannel(cid, selSrc.value);
+  };
+  btnGo.onclick = () => {
+    const src = selSrc.value || channelUI[cid]?.source;
+    if (src) startOneChannel(cid, src);
+    else fileInp.click();
+  };
+  btnStop.onclick = async () => {
+    await fetch(`/api/channels/${encodeURIComponent(cid)}/stop`, { method: "POST" });
+  };
+  actions.append(selSrc, btnGo, btnStop);
+
+  const note = el("small", "muted", "No input assigned");
+  foot.append(stats, actions, note);
+  card.append(head, stage, foot);
+
+  channelUI[cid] = {
+    card, badge, img, hint, selSrc, sBoxes, sDen, sActive, sFps, note,
+    source: meta.source || ""
+  };
+  return card;
+}
+
+function buildChannelSections() {
+  const host = document.querySelector("#channels-host");
+  if (!host || !workspaceData) return;
+  host.replaceChildren();
+  channelUI = {};
+  const channels = workspaceData.channels || {};
+  const ids = Object.keys(channels);
+
+  const platforms = ids.filter(id => id.startsWith("platform_"));
+  const stairs = ids.filter(id => id.startsWith("stair"));
+  const coaches = ids.filter(id => id.startsWith("coach_"));
+  const exits = ids.filter(id => id.startsWith("exit_"));
+  const others = ids.filter(id => !platforms.includes(id) && !stairs.includes(id) && !coaches.includes(id) && !exits.includes(id));
+
+  const renderGroup = (title, tags, groupIds, gridCls, extraBtn = null) => {
+    if (!groupIds.length) return;
+    const sec = el("section", "channel-section");
+    const hd = el("div", "channel-section-head");
+    const left = el("div", "channel-section-title");
+    tags.forEach(([txt, cls]) => left.append(el("span", "line-tag " + cls, txt)));
+    left.append(el("h2", "", title));
+    left.querySelector("h2").style.marginBottom = "0";
+    hd.append(left);
+    if (extraBtn) hd.append(extraBtn);
+    const grid = el("div", gridCls);
+    groupIds.forEach(cid => grid.append(buildChannelCard(cid, channels[cid])));
+    sec.append(hd, grid);
+    host.append(sec);
+  };
+
+  // Batch upload helpers for 6 coaches at once and 2 exits/corridors at once
+  const makeBatchUploader = (label, targetIds) => {
+    const wrap = el("div");
+    const btn = el("button", "btn-ghost", label);
+    const inp = el("input");
+    inp.type = "file";
+    inp.multiple = true;
+    inp.accept = "video/*,image/*";
+    inp.className = "hidden";
+    btn.onclick = () => inp.click();
+    inp.onchange = async () => {
+      const files = Array.from(inp.files || []).slice(0, targetIds.length);
+      if (!files.length) return;
+      const assigned = {};
+      for (let i = 0; i < files.length; i++) {
+        const info = await uploadChannelFile(targetIds[i], files[i]);
+        if (info) assigned[targetIds[i]] = info.path;
+      }
+      if (Object.keys(assigned).length) await startBatchChannels(assigned);
+    };
+    wrap.append(btn, inp);
+    return wrap;
+  };
+  const coachBatchBtn = coaches.length ? makeBatchUploader("Upload 6 Coach Videos at Once", coaches) : null;
+  const exitBatchBtn = exits.length ? makeBatchUploader("Upload 2 Exit / Corridor Videos", exits) : null;
+
+  renderGroup("Platforms (2 Camera Inputs)", [["Platform Line", ""]], platforms, "channel-grid-2");
+  renderGroup("Staircases (2 Camera Inputs)", [["Staircase Flow", "stairs"]], stairs, "channel-grid-2");
+  renderGroup("Coaches (6 Coach-Wise Inputs at Once)", [["Coach 1–6", "coach"]], coaches, "channel-grid-3", coachBatchBtn);
+  renderGroup("Exits / Corridors (2 Camera Inputs)", [["Exits / Corridors 1–2", "exit"]], exits, "channel-grid-2", exitBatchBtn);
+  renderGroup("Station Zones", [["Zone", ""]], others, "channel-grid-3");
+
+  populateChannelSelects();
+}
+
+function populateChannelSelects() {
+  if (!workspaceData) return;
+  const videos = workspaceData.videos || [];
+  Object.entries(channelUI).forEach(([cid, ui]) => {
+    const prev = ui.selSrc.value || ui.source || "";
+    ui.selSrc.replaceChildren();
+    const o0 = el("option", "", "Select video / webcam or drop file...");
+    o0.value = "";
+    ui.selSrc.append(o0);
+    videos.forEach(v => {
+      const o = el("option", "", `${v.group === "uploaded" ? "[Up] " : ""}${v.name}`);
+      o.value = v.path;
+      ui.selSrc.append(o);
+    });
+    const cam = el("option", "", "Webcam #0");
+    cam.value = "0";
+    ui.selSrc.append(cam);
+    if (prev) ui.selSrc.value = prev;
+  });
+}
+
+async function uploadChannelFile(cid, file) {
+  const ui = channelUI[cid];
+  if (ui) {
+    ui.note.className = "muted";
+    ui.note.textContent = `Uploading ${file.name}...`;
+  }
+  const r = await fetch(`/api/channels/${encodeURIComponent(cid)}/upload?filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    body: file
+  });
+  const data = await r.json();
+  if (!r.ok) {
+    if (ui) {
+      ui.note.className = "crowded";
+      ui.note.textContent = "Upload error: " + (data.detail || "failed");
+    }
+    return null;
+  }
+  if (ui) ui.source = data.path;
+  return data;
+}
+
+async function uploadAndStartChannel(cid, file) {
+  const info = await uploadChannelFile(cid, file);
+  if (!info) return;
+  await refreshWorkspace(false);
+  if (channelUI[cid]) {
+    channelUI[cid].selSrc.value = info.path;
+    channelUI[cid].source = info.path;
+  }
+  await startOneChannel(cid, info.path);
+}
+
+async function startOneChannel(cid, source) {
+  const ui = channelUI[cid];
+  if (ui) {
+    ui.note.className = "muted";
+    ui.note.textContent = "Starting inference...";
+  }
+  const payload = { source, ...currentSettingsPayload() };
+  const r = await fetch(`/api/channels/${encodeURIComponent(cid)}/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await r.json();
+  if (!r.ok && ui) {
+    ui.note.className = "crowded";
+    ui.note.textContent = data.detail || "Failed to start";
+  } else if (ui) {
+    updateChannelCard(cid, data);
+  }
+}
+
+async function startBatchChannels(channelMap) {
+  const payload = { channels: channelMap, ...currentSettingsPayload() };
+  const r = await fetch("/api/channels/start-batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (r.ok) {
+    const res = await r.json();
+    Object.entries(res).forEach(([cid, st]) => updateChannelCard(cid, st));
+  }
+}
+
+function updateChannelCard(cid, st) {
+  const ui = channelUI[cid];
+  if (!ui || !st) return;
+  if (st.running) {
+    ui.badge.className = "badge " + tone(st.level);
+    ui.badge.textContent = `${st.level} (${Math.round(st.occupancy)}%)`;
+  } else if (st.state === "completed") {
+    ui.badge.className = "badge " + tone(st.level);
+    ui.badge.textContent = `${st.level} · Done`;
+  } else if (st.state === "error") {
+    ui.badge.className = "badge crowded";
+    ui.badge.textContent = "Error";
+  } else {
+    ui.badge.className = "badge stale";
+    ui.badge.textContent = pretty(st.state);
+  }
+  ui.sBoxes.textContent = String(st.det_count ?? 0);
+  ui.sDen.textContent = String(Math.round(st.density_count ?? 0));
+  ui.sActive.textContent = String(Math.round(st.total_count ?? 0));
+  ui.sFps.textContent = st.seq > 0 ? `${(st.active_mode || "").slice(0, 3)} · ${st.fps.toFixed(1)}` : "—";
+  if (st.error) {
+    ui.note.className = "crowded";
+    ui.note.textContent = st.error;
+  } else if (st.source_name) {
+    ui.note.className = st.running ? "less" : "muted";
+    const fInfo = st.total_frames ? `Frame ${st.frame}/${st.total_frames}` : `Frame ${st.frame}`;
+    ui.note.textContent = `${st.source_name} · ${fInfo} · ${st.latency_ms.toFixed(0)} ms`;
+    if (ui.selSrc.value !== st.source && Array.from(ui.selSrc.options).some(o => o.value === st.source)) {
+      ui.selSrc.value = st.source;
+    }
+  }
+}
+
+const PASSENGER_KEY = {
+  from: "sarathi-pax-from",
+  to: "sarathi-pax-to",
+  hour: "sarathi-pax-hour",
+  day: "sarathi-pax-day"
+};
+let passengerStations = [];
+let passengerForecast = null;
+let passengerFetchAt = 0;
+let passengerFetchBusy = false;
+
+function initPassengerPlanner() {
+  studioEl.classList.remove("hidden");
+  studioEl.replaceChildren();
+  const bar = el("section", "panel toolbar-panel");
+  const head = el("div", "channel-section-head");
+  const h2 = el("h2", "", "Passenger Journey, EBC & Crowd Forecast Planner");
+  h2.style.marginBottom = "0";
+  const swapBtn = el("button", "btn-ghost", "Swap Origin ⇄ Destination");
+  head.append(h2, swapBtn);
+
+  const row = el("div", "toolbar-row");
+  row.style.marginTop = "10px";
+  const mkSel = (lbl, id) => {
+    const f = el("div", "field");
+    f.append(el("label", "", lbl));
+    const s = el("select");
+    s.id = id;
+    f.append(s);
+    return [f, s];
+  };
+  const [fFrom, selFrom] = mkSel("From Station (Origin)", "pax-from");
+  const [fTo, selTo] = mkSel("To Station (Destination)", "pax-to");
+  const [fHour, selHour] = mkSel("Forecast Hour (IST)", "pax-hour");
+  const [fDay, selDay] = mkSel("Day Profile", "pax-day");
+
+  const optAutoH = el("option", "", "Live Clock (Current IST Hour)");
+  optAutoH.value = "";
+  selHour.append(optAutoH);
+  for (let h = 5; h <= 23; h++) {
+    const tag = (h >= 8 && h <= 10) ? " · Morning Peak" : (h >= 17 && h <= 20) ? " · Evening Peak" : "";
+    const o = el("option", "", `${String(h).padStart(2, "0")}:00${tag}`);
+    o.value = String(h);
+    selHour.append(o);
+  }
+  selHour.value = localStorage.getItem(PASSENGER_KEY.hour) || "";
+
+  [["auto", "Auto (Live Calendar)"], ["weekday", "Weekday"], ["weekend", "Weekend"]].forEach(([v, t]) => {
+    const o = el("option", "", t);
+    o.value = v;
+    selDay.append(o);
+  });
+  selDay.value = localStorage.getItem(PASSENGER_KEY.day) || "auto";
+
+  row.append(fFrom, fTo, fHour, fDay);
+  bar.append(head, row);
+  studioEl.append(bar);
+
+  const onChange = () => {
+    if (selFrom.value) localStorage.setItem(PASSENGER_KEY.from, selFrom.value);
+    if (selTo.value) localStorage.setItem(PASSENGER_KEY.to, selTo.value);
+    localStorage.setItem(PASSENGER_KEY.hour, selHour.value);
+    localStorage.setItem(PASSENGER_KEY.day, selDay.value);
+    fetchPassengerForecast(true);
+  };
+  selFrom.onchange = onChange;
+  selTo.onchange = onChange;
+  selHour.onchange = onChange;
+  selDay.onchange = onChange;
+  swapBtn.onclick = () => {
+    const a = selFrom.value;
+    selFrom.value = selTo.value;
+    selTo.value = a;
+    onChange();
+  };
+
+  fetch("/api/network/stations").then(r => r.ok ? r.json() : []).then(stations => {
+    passengerStations = stations || [];
+    selFrom.replaceChildren();
+    selTo.replaceChildren();
+    passengerStations.forEach(st => {
+      const o1 = el("option", "", `${st.name} (${st.code})`);
+      o1.value = st.name;
+      selFrom.append(o1);
+      const o2 = el("option", "", `${st.name} (${st.code})`);
+      o2.value = st.name;
+      selTo.append(o2);
+    });
+    if (passengerStations.length) {
+      const savedFrom = localStorage.getItem(PASSENGER_KEY.from);
+      const savedTo = localStorage.getItem(PASSENGER_KEY.to);
+      const defFrom = passengerStations.find(s => s.name === savedFrom)?.name
+        || passengerStations.find(s => s.name.includes("Whitefield"))?.name || passengerStations[0].name;
+      const defTo = passengerStations.find(s => s.name === savedTo)?.name
+        || passengerStations.find(s => s.name.includes("Majestic"))?.name || passengerStations[passengerStations.length - 1].name;
+      selFrom.value = defFrom;
+      selTo.value = defTo;
+      fetchPassengerForecast(true);
+    }
+  }).catch(() => {});
+}
+
+async function fetchPassengerForecast(force = false) {
+  if (active !== "passenger") return;
+  const selFrom = document.querySelector("#pax-from");
+  const selTo = document.querySelector("#pax-to");
+  if (!selFrom?.value || !selTo?.value) return;
+  const now = Date.now();
+  if (!force && (passengerFetchBusy || now - passengerFetchAt < 1800)) return;
+  passengerFetchBusy = true;
+  passengerFetchAt = now;
+  const hourVal = document.querySelector("#pax-hour")?.value || "";
+  const dayVal = document.querySelector("#pax-day")?.value || "auto";
+  const params = new URLSearchParams({
+    start: selFrom.value,
+    end: selTo.value,
+    day_type: dayVal
+  });
+  if (hourVal !== "") params.set("hour", hourVal);
+  try {
+    const r = await fetch(`/api/passenger/route-forecast?${params.toString()}`, { cache: "no-store" });
+    if (r.ok) {
+      passengerForecast = await r.json();
+      if (latest) render(latest);
+    }
+  } catch (e) {}
+  finally {
+    passengerFetchBusy = false;
+  }
 }
 
 function initStudio() {
+  if (active === "passenger") {
+    initPassengerPlanner();
+    return;
+  }
   if (active !== "staff") {
-    if (active !== "platform") studioEl.classList.add("hidden");
+    studioEl.classList.add("hidden");
     return;
   }
   studioEl.classList.remove("hidden");
   window.addEventListener("dragover", e => e.preventDefault());
   window.addEventListener("drop", e => e.preventDefault());
-  const card = panel("Live Video Input & Real-Time Inference");
-  const grid = el("div", "studio-grid");
 
-  // Left: drag & drop + sample clips + model settings
-  const left = el("div");
-  const dz = el("div", "dropzone");
-  dz.innerHTML = "<strong>Drag &amp; Drop Video or Image Here</strong><span class='muted'>Supports MP4, AVI, MOV, MKV, WebM, JPG, PNG · Auto-starts on drop</span>";
-  const fileInput = el("input");
-  fileInput.type = "file";
-  fileInput.accept = "video/*,image/*";
-  fileInput.className = "hidden";
-  dz.onclick = () => fileInput.click();
-  dz.ondragover = e => { e.preventDefault(); dz.classList.add("dragover"); };
-  dz.ondragleave = () => dz.classList.remove("dragover");
-  dz.ondrop = e => {
-    e.preventDefault();
-    dz.classList.remove("dragover");
-    if (e.dataTransfer.files?.length) handleUploadAndStart(e.dataTransfer.files[0]);
+  const bar = el("section", "panel toolbar-panel");
+  const headRow = el("div", "channel-section-head");
+  const h2 = el("h2", "", "Multi-Camera Station Studio (2 Platforms · 2 Staircases · 6 Coaches · 2 Exits / Corridors)");
+  h2.style.marginBottom = "0";
+  const topBtns = el("div", "actions");
+  topBtns.style.marginTop = "0";
+  const btnDemoAll = el("button", "btn-primary", "Demo All 12 Channels at Once");
+  const btnStartAssigned = el("button", "btn-ghost", "Start All Assigned");
+  const btnStopAll = el("button", "btn-danger", "Stop All");
+
+  btnDemoAll.onclick = async () => {
+    const vids = (workspaceData?.videos || []).filter(v => v.kind === "video");
+    if (!vids.length) return;
+    const byName = namePart => vids.find(v => v.name.includes(namePart))?.path || vids[0].path;
+    const assigned = {};
+    Object.keys(channelUI).forEach((cid, idx) => {
+      if (cid === "platform_1") assigned[cid] = byName("2159016710");
+      else if (cid === "platform_2") assigned[cid] = byName("2198511109");
+      else if (cid === "staircase_1") assigned[cid] = byName("820985540");
+      else if (cid === "staircase_2") assigned[cid] = byName("2159016710");
+      else if (cid === "exit_1") assigned[cid] = byName("1464115930");
+      else if (cid === "exit_2") assigned[cid] = byName("2198511109");
+      else if (cid.startsWith("coach_")) assigned[cid] = vids[idx % vids.length].path;
+      else assigned[cid] = vids[idx % vids.length].path;
+      if (channelUI[cid]) {
+        channelUI[cid].source = assigned[cid];
+        channelUI[cid].selSrc.value = assigned[cid];
+      }
+    });
+    await startBatchChannels(assigned);
   };
-  fileInput.onchange = () => {
-    if (fileInput.files?.length) handleUploadAndStart(fileInput.files[0]);
+  btnStartAssigned.onclick = async () => {
+    const assigned = {};
+    Object.entries(channelUI).forEach(([cid, ui]) => {
+      const src = ui.selSrc.value || ui.source;
+      if (src) assigned[cid] = src;
+    });
+    if (Object.keys(assigned).length) await startBatchChannels(assigned);
   };
+  btnStopAll.onclick = async () => {
+    const r = await fetch("/api/channels/stop-all", { method: "POST" });
+    if (r.ok) {
+      const sts = await r.json();
+      Object.entries(sts).forEach(([cid, st]) => updateChannelCard(cid, st));
+    }
+  };
+  topBtns.append(btnDemoAll, btnStartAssigned, btnStopAll);
+  headRow.append(h2, topBtns);
 
-  const uploadMsg = el("p", "muted");
-  uploadMsg.id = "upload-msg";
-  uploadMsg.style.marginTop = "8px";
-
-  const sampleLabel = el("div", "field");
-  sampleLabel.style.marginTop = "12px";
-  sampleLabel.append(el("label", "", "Quick Sample Clips / Webcam"));
-  const sampleChips = el("div", "sample-list");
-  sampleChips.id = "sample-chips";
-  sampleLabel.append(sampleChips);
-
-  const controls = el("div", "controls-grid");
-  const fPreset = el("div", "field");
-  fPreset.append(el("label", "", "Station Layout"));
-  const selPreset = el("select");
-  selPreset.id = "sel-preset";
-  fPreset.append(selPreset);
-
-  const fMode = el("div", "field");
-  fMode.append(el("label", "", "Routing Mode"));
-  const selMode = el("select");
-  selMode.id = "sel-mode";
+  const row = el("div", "toolbar-row");
+  const mkField = (lbl, id) => {
+    const f = el("div", "field");
+    f.append(el("label", "", lbl));
+    const s = el("select");
+    if (id) s.id = id;
+    f.append(s);
+    return [f, s];
+  };
+  const [fPreset, selPreset] = mkField("Station Layout", "sel-preset");
+  const [fMode, selMode] = mkField("Routing Mode", "sel-mode");
   [["auto", "Auto Hybrid (Detector + Density)"], ["detector", "Detector Only (YOLO26s)"], ["density", "Density Only"]].forEach(([v, t]) => {
     const o = el("option", "", t); o.value = v; selMode.append(o);
   });
   selMode.onchange = () => { studioState.mode = selMode.value; };
-  fMode.append(selMode);
-
-  const fDet = el("div", "field");
-  fDet.append(el("label", "", "Detector Weights"));
-  const selDet = el("select");
-  selDet.id = "sel-detector";
-  fDet.append(selDet);
-
-  const fDen = el("div", "field");
-  fDen.append(el("label", "", "Density Model"));
-  const selDen = el("select");
-  selDen.id = "sel-density";
-  fDen.append(selDen);
-
-  controls.append(fPreset, fMode, fDet, fDen);
+  const [fDet] = mkField("Detector Weights", "sel-detector");
+  const [fDen] = mkField("Density Model", "sel-density");
+  const [fConf, selConf] = mkField("Confidence", null);
+  [["0.15", "0.15 (Max Recall)"], ["0.20", "0.20 (Balanced)"], ["0.30", "0.30 (Strict)"]].forEach(([v, t]) => {
+    const o = el("option", "", t); o.value = v; selConf.append(o);
+  });
+  selConf.value = String(studioState.conf);
+  selConf.onchange = () => { studioState.conf = Number(selConf.value); };
+  const [fSize, selSize] = mkField("Detector Size", null);
+  [["640", "640 px (Fast Multi-Cam)"], ["960", "960 px (High Detail)"]].forEach(([v, t]) => {
+    const o = el("option", "", t); o.value = v; selSize.append(o);
+  });
+  selSize.value = String(studioState.detectorSize);
+  selSize.onchange = () => { studioState.detectorSize = Number(selSize.value); };
+  row.append(fPreset, fMode, fDet, fDen, fConf, fSize);
 
   const toggles = el("div", "toggles");
   const mkCheck = (label, checked, onChange) => {
@@ -247,48 +651,14 @@ function initStudio() {
   toggles.append(
     mkCheck("Boxes & IDs", studioState.showBoxes, v => { studioState.showBoxes = v; }),
     mkCheck("Density Heat", studioState.densityOverlay, v => { studioState.densityOverlay = v; }),
-    mkCheck("Calibration", studioState.useCalibration, v => { studioState.useCalibration = v; }),
     mkCheck("Realtime Pace", studioState.realtime, v => { studioState.realtime = v; }),
-    mkCheck("Loop Video", studioState.loop, v => { studioState.loop = v; })
+    mkCheck("Loop Videos", studioState.loop, v => { studioState.loop = v; })
   );
 
-  const actions = el("div", "actions");
-  const btnStart = el("button", "btn-primary", "Start Analysis");
-  btnStart.onclick = () => startVideo(studioState.selectedSource);
-  const btnStop = el("button", "btn-danger", "Stop");
-  btnStop.onclick = async () => {
-    await fetch("/api/video/stop", { method: "POST" });
-    refreshVideoStatus();
-  };
-  actions.append(btnStart, btnStop);
-
-  left.append(dz, fileInput, uploadMsg, sampleLabel, controls, toggles, actions);
-
-  // Right: Persistent Real-Time Annotated Viewport
-  const right = el("div", "viewport-card");
-  const vbar = el("div", "viewport-bar");
-  const vstatus = el("span");
-  vstatus.id = "v-status";
-  vstatus.innerHTML = "<span class='live-dot' id='live-dot'></span><span id='v-state-text'>Idle</span>";
-  const vstats = el("span");
-  vstats.id = "v-metrics";
-  vstats.textContent = "FPS — · Latency — · Count —";
-  vbar.append(vstatus, vstats);
-
-  const vstage = el("div", "viewport-stage");
-  const img = el("img");
-  img.id = "live-stream";
-  img.alt = "Real-time annotated video output";
-  img.classList.add("hidden");
-  const vempty = el("div", "viewport-empty");
-  vempty.id = "v-empty";
-  vempty.innerHTML = "<strong>Real-Time Output Viewport</strong><p class='muted' style='color:#94a3b8;margin-top:6px'>Drop any metro video or image on the left, or click a sample clip below to watch YOLO26s + Density inference live.</p>";
-  vstage.append(img, vempty);
-  right.append(vbar, vstage);
-
-  grid.append(left, right);
-  card.append(grid);
-  studioEl.replaceChildren(card);
+  bar.append(headRow, row, toggles);
+  const channelsHost = el("div");
+  channelsHost.id = "channels-host";
+  studioEl.replaceChildren(bar, channelsHost);
 
   selPreset.onchange = async () => {
     await fetch("/api/config/preset", {
@@ -296,14 +666,13 @@ function initStudio() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ preset: selPreset.value })
     });
-    await refreshWorkspace();
-    if (studioState.selectedSource && streamActive) startVideo(studioState.selectedSource);
+    await refreshWorkspace(true);
   };
 
-  refreshWorkspace();
+  refreshWorkspace(true);
 }
 
-async function refreshWorkspace() {
+async function refreshWorkspace(rebuildChannels = false) {
   try {
     const r = await fetch("/api/workspace", { cache: "no-store" });
     if (!r.ok) return;
@@ -313,169 +682,34 @@ async function refreshWorkspace() {
     const selPreset = document.querySelector("#sel-preset");
     const selDet = document.querySelector("#sel-detector");
     const selDen = document.querySelector("#sel-density");
-    const chips = document.querySelector("#sample-chips");
-    if (!selPreset || !selDet || !selDen || !chips) return;
-
-    if (!selPreset.options.length) {
+    if (selPreset && !selPreset.options.length) {
       workspaceData.presets.forEach(p => {
-        const o = el("option", "", p.label);
-        o.value = p.id;
-        selPreset.append(o);
+        const o = el("option", "", p.label); o.value = p.id; selPreset.append(o);
       });
-      const currentZone = workspaceData.active_config?.zone_ids?.[0];
-      if (currentZone === "scene") selPreset.value = "full_frame";
+      const zids = workspaceData.active_config?.zone_ids || [];
+      if (zids.includes("staircase_1")) selPreset.value = "channels";
+      else if (zids[0] === "scene") selPreset.value = "full_frame";
       else selPreset.value = "station";
     }
-    if (!selDet.options.length) {
+    if (selDet && !selDet.options.length) {
       workspaceData.detectors.forEach(d => {
-        const o = el("option", "", d.label);
-        o.value = d.path;
-        selDet.append(o);
+        const o = el("option", "", d.label); o.value = d.path; selDet.append(o);
       });
     }
-    if (!selDen.options.length) {
+    if (selDen && !selDen.options.length) {
       workspaceData.densities.forEach((d, idx) => {
-        const o = el("option", "", d.label);
-        o.value = String(idx);
-        selDen.append(o);
+        const o = el("option", "", d.label); o.value = String(idx); selDen.append(o);
       });
     }
 
-    chips.replaceChildren();
-    workspaceData.videos.forEach(v => {
-      const b = el("button", "chip" + (studioState.selectedSource === v.path ? " active" : ""),
-        (v.group === "uploaded" ? "Uploaded: " : "") + v.name + ` (${v.size_mb} MB)`);
-      b.onclick = () => {
-        studioState.selectedSource = v.path;
-        refreshWorkspace();
-        startVideo(v.path);
-      };
-      chips.append(b);
-    });
-    const camBtn = el("button", "chip" + (studioState.selectedSource === "0" ? " active" : ""), "Webcam #0");
-    camBtn.onclick = () => {
-      studioState.selectedSource = "0";
-      refreshWorkspace();
-      startVideo("0");
-    };
-    chips.append(camBtn);
+    if (rebuildChannels) buildChannelSections();
+    else populateChannelSelects();
 
-    if (!studioState.selectedSource && workspaceData.videos.length) {
-      studioState.selectedSource = workspaceData.videos[0].path;
-    }
-    updateVideoUI(workspaceData.video);
+    Object.entries(workspaceData.channels || {}).forEach(([cid, st]) => updateChannelCard(cid, st));
   } catch (e) {}
 }
 
-async function handleUploadAndStart(file) {
-  const msg = document.querySelector("#upload-msg");
-  if (msg) {
-    msg.className = "muted";
-    msg.textContent = `Uploading ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`;
-  }
-  try {
-    const r = await fetch("/api/video/upload?filename=" + encodeURIComponent(file.name), {
-      method: "POST",
-      body: file
-    });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.detail || "Upload failed");
-    studioState.selectedSource = data.path;
-    if (msg) msg.textContent = `Uploaded ${data.name} (${data.size_mb} MB). Starting real-time inference...`;
-    await refreshWorkspace();
-    await startVideo(data.path);
-  } catch (err) {
-    if (msg) {
-      msg.className = "crowded";
-      msg.textContent = "Upload error: " + err.message;
-    }
-  }
-}
-
-async function startVideo(source) {
-  if (!source) return;
-  const msg = document.querySelector("#upload-msg");
-  const selDet = document.querySelector("#sel-detector");
-  const selDen = document.querySelector("#sel-density");
-  const denObj = workspaceData?.densities?.[Number(selDen?.value || 0)] || null;
-  const payload = {
-    source,
-    mode: studioState.mode,
-    detector: selDet?.value || null,
-    density_kind: denObj?.kind || "student",
-    density_weights: denObj?.path || null,
-    anchor: studioState.anchor,
-    sample_fps: studioState.sampleFps,
-    realtime: studioState.realtime,
-    loop: studioState.loop,
-    density_overlay: studioState.densityOverlay,
-    show_boxes: studioState.showBoxes,
-    use_calibration: studioState.useCalibration
-  };
-  try {
-    const r = await fetch("/api/video/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.detail || "Could not start video");
-    if (msg) {
-      msg.className = "less";
-      msg.textContent = `Running: ${data.source_name}`;
-    }
-    ensureStreamAttached();
-    updateVideoUI(data);
-  } catch (err) {
-    if (msg) {
-      msg.className = "crowded";
-      msg.textContent = "Error: " + err.message;
-    }
-  }
-}
-
-function ensureStreamAttached() {
-  const img = document.querySelector("#live-stream");
-  const empty = document.querySelector("#v-empty");
-  if (!img || !empty) return;
-  empty.classList.add("hidden");
-  img.classList.remove("hidden");
-  if (!streamActive) {
-    img.src = "/api/video/stream?t=" + Date.now();
-    streamActive = true;
-  }
-}
-
-function updateVideoUI(vs) {
-  if (!vs || active !== "staff") return;
-  const dot = document.querySelector("#live-dot");
-  const st = document.querySelector("#v-state-text");
-  const mt = document.querySelector("#v-metrics");
-  const msg = document.querySelector("#upload-msg");
-  if (!dot || !st || !mt) return;
-  const isRunning = Boolean(vs.running);
-  dot.classList.toggle("on", isRunning);
-  st.textContent = isRunning
-    ? `LIVE · ${vs.source_name || ""}`
-    : (vs.state === "error" ? `ERROR · ${vs.error}` : `${pretty(vs.state)} ${vs.source_name ? "· " + vs.source_name : ""}`);
-  const frameInfo = vs.total_frames ? `${vs.frame}/${vs.total_frames}` : `${vs.frame}`;
-  mt.textContent = `Frame ${frameInfo} · ${vs.fps.toFixed(1)} FPS · ${vs.latency_ms.toFixed(1)} ms · Crowd ${Math.round(vs.total_count)}`;
-  if (vs.seq > 0 || isRunning) ensureStreamAttached();
-  if (vs.state === "error" && msg) {
-    msg.className = "crowded";
-    msg.textContent = "Video error: " + vs.error;
-  }
-}
-
-async function refreshVideoStatus() {
-  if (active !== "staff") return;
-  try {
-    const r = await fetch("/api/video/status", { cache: "no-store" });
-    if (r.ok) updateVideoUI(await r.json());
-  } catch (e) {}
-}
-
-// ---------- Staff / Platform / Passenger Live Views ----------
+// ---------- Shared Zone / Coach / Forecast Renderers ----------
 function zoneCard(z) {
   const c = el("article", "card");
   c.append(el("h3", "", pretty(z.id)), el("small", "", pretty(z.kind) + " · cap " + z.capacity));
@@ -498,64 +732,73 @@ function zoneCard(z) {
   fill.style.width = Math.min(100, e.occupancy) + "%";
   bar.append(fill);
   c.append(bar);
-  c.append(el("small", "", `${Math.round(e.occupancy)}% capacity · ${e.mode} · q=${e.confidence.toFixed(2)}`));
+  c.append(el("small", "", `${Math.round(e.occupancy)}% · ${e.mode} · det=${e.raw_det ?? "—"} den=${e.raw_density !== null ? Math.round(e.raw_density) : "—"}`));
   return c;
 }
 
-function cameraMap(zones) {
-  const svg = svgEl("svg", { viewBox: "0 0 600 320", role: "img", "aria-label": "Camera zone map" });
-  zones.forEach(z => {
-    const e = z.event;
-    const fill = z.stale || !e
-      ? "#e2e8f0"
-      : ({ "Less crowded": "#d1fae5", "Moderate": "#fef3c7", "Crowded": "#fee2e2" }[e.level] || "#e2e8f0");
-    const stroke = z.stale || !e
-      ? "#94a3b8"
-      : ({ "Less crowded": "#059669", "Moderate": "#d97706", "Crowded": "#dc2626" }[e.level] || "#94a3b8");
-    const textCol = z.stale || !e ? "#475569" : "#0f172a";
-    const pts = z.polygon.map(([x, y]) => [x * 600, y * 320]);
-    svg.append(svgEl("polygon", {
-      points: pts.map(p => p.join(",")).join(" "),
-      fill, stroke: "#ffffff", "stroke-width": 3
-    }));
-    svg.append(svgEl("polygon", {
-      points: pts.map(p => p.join(",")).join(" "),
-      fill: "none", stroke, "stroke-width": 1.5
-    }));
-    const x = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-    const y = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-    const t = svgEl("text", { x, y: y - 4, fill: textCol, "text-anchor": "middle", "font-size": 12, "font-weight": 700 });
-    t.textContent = pretty(z.id);
-    svg.append(t);
-    if (e && !z.stale) {
-      const n = svgEl("text", { x, y: y + 15, fill: stroke, "text-anchor": "middle", "font-size": 16, "font-weight": 800 });
-      n.textContent = Math.round(e.count);
-      svg.append(n);
-    }
-  });
-  return svg;
-}
+function coachCards(s, customCoaches = null, alightRate = null) {
+  const wrap = el("div", "metro-train-wrap");
+  const head = el("div", "metro-train-head");
+  const list = customCoaches?.length ? customCoaches : (s.coaches || []);
+  const camCount = list.filter(c => c.source === "camera").length;
+  const srcLabel = camCount ? "live" : (list[0]?.source || "scenario");
+  const alightNote = typeof alightRate === "number" ? ` · EBC Alight Rate ${(alightRate * 100).toFixed(0)}%` : "";
+  head.append(
+    el("h3", "", "Arriving in 2 min"),
+    el("p", "metro-train-sub", `Coach crowd density · Source: ${srcLabel}${alightNote}`)
+  );
 
-function coachCards(s) {
-  const grid = el("div", "grid");
-  s.coaches.forEach((c, idx) => {
+  const stage = el("div", "metro-train-stage");
+  const trackBox = el("div", "metro-train-track-box");
+  const cars = el("div", "metro-train-cars");
+
+  list.forEach((c, idx) => {
     const pct = 100 * c.load / c.capacity;
+    const fillPct = Math.max(0, Math.min(100, Math.round(pct)));
     const level = pct < 40 ? "Less crowded" : pct < 75 ? "Moderate" : "Crowded";
     const t = tone(level);
-    const card = el("article", "card");
-    card.append(
-      el("h3", "", `Car ${idx + 1} · ${pretty(c.id)}`),
-      el("div", "number " + t, Math.round(pct) + "%"),
-      el("span", "badge " + t, tr(level))
-    );
-    const bar = el("div", "bar");
-    const fill = el("span", t);
-    fill.style.width = Math.min(100, pct) + "%";
-    bar.append(fill);
-    card.append(bar, el("small", "", `${Math.round(c.load)} / ${c.capacity} · ${c.source}`));
-    grid.append(card);
+
+    const coach = el("div", "metro-coach");
+    coach.title = `${pretty(c.id)}: ${Math.round(c.load)} / ${c.capacity} (${Math.round(pct)}%) · ${c.source}`;
+    coach.append(el("div", "metro-coach-name", `Coach ${idx + 1}`));
+
+    const body = el("div", "metro-coach-body");
+    body.append(el("div", "metro-coach-roof"));
+
+    const wins = el("div", "metro-coach-windows");
+    for (let w = 0; w < 3; w++) wins.append(el("div", "metro-coach-win"));
+    body.append(wins);
+
+    const fill = el("div", `metro-coach-fill ${t}`);
+    fill.style.height = `${fillPct}%`;
+    body.append(fill);
+
+    body.append(el("div", "metro-coach-pct", `${Math.round(pct)}%`));
+    coach.append(body);
+
+    const wheels = el("div", "metro-coach-wheels");
+    wheels.append(el("span", "metro-coach-wheel"), el("span", "metro-coach-wheel"));
+    coach.append(wheels);
+
+    cars.append(coach);
   });
-  return grid;
+
+  trackBox.append(cars, el("div", "metro-train-rail"));
+  stage.append(trackBox);
+
+  const legend = el("div", "metro-train-legend");
+  [
+    ["less", "Less Crowded"],
+    ["moderate", "Moderate"],
+    ["crowded", "Crowded"]
+  ].forEach(([cls, txt]) => {
+    const item = el("span", "legend-item");
+    item.append(el("span", `legend-swatch ${cls}`), document.createTextNode(txt));
+    legend.append(item);
+  });
+
+  wrap.append(head, stage, legend);
+  return wrap;
 }
 
 function advicePanel(s) {
@@ -568,9 +811,11 @@ function advicePanel(s) {
     const probs = s.guidance.probabilities[i];
     const best = Math.max(...probs);
     const bestIdx = probs.indexOf(best);
+    const zState = s.zones.find(item => item.id === z);
+    const pCount = (zState?.event && !zState.stale) ? ` (${Math.round(zState.event.count)} waiting)` : "";
     const row = el("div", "row");
     row.append(
-      el("strong", "", pretty(z)),
+      el("strong", "", pretty(z) + pCount),
       el("span", "badge " + (best ? "less" : "stale"),
         best ? `→ ${pretty(s.coaches[bestIdx].id)} · ${Math.round(best * 100)}%` : tr("No space available"))
     );
@@ -590,7 +835,7 @@ function chart(z, rows) {
   for (let i = 0; i <= 4; i++) {
     const y = bottom - (bottom - top) * i / 4;
     svg.append(svgEl("line", { x1: left, y1: y, x2: right, y2: y, stroke: "#e2e8f0" }));
-    const label = svgEl("text", { x: 32, y: y + 4, fill: "#64748b", "font-size": 11, "text-anchor": "end" });
+    const label = svgEl("text", { x: 32, y: y + 4, fill: "#64748b", "font-size": 11, "font-family": '"Times New Roman", Times, serif', "text-anchor": "end" });
     label.textContent = Math.round(max * i / 4);
     svg.append(label);
   }
@@ -617,30 +862,33 @@ function render(s) {
 
   if (active === "staff") {
     const freshZones = s.zones.filter(z => z.event && !z.stale);
-    const totalCount = freshZones.reduce((acc, z) => acc + z.event.count, 0);
+    const platSum = freshZones.filter(z => z.kind === "platform").reduce((a, z) => a + z.event.count, 0);
+    const stairSum = freshZones.filter(z => z.kind === "staircase").reduce((a, z) => a + z.event.count, 0);
+    const exitSum = freshZones.filter(z => z.kind === "corridor").reduce((a, z) => a + z.event.count, 0);
+    const coachSum = s.coaches.reduce((a, c) => a + (c.source === "camera" ? c.load : 0), 0);
+    const liveCoaches = s.coaches.filter(c => c.source === "camera").length;
+
     const kpis = el("div", "kpi-grid");
     const addKpi = (lbl, val, sub, cls = "") => {
       const k = el("div", "kpi");
       k.append(el("div", "label", lbl), el("div", "val " + cls, val), el("small", "", sub));
       kpis.append(k);
     };
-    addKpi("Live Crowd", freshZones.length ? Math.round(totalCount) : "—", `${freshZones.length}/${s.zones.length} fresh zones`);
-    addKpi("Active Alerts", s.alerts.length, s.alerts.length ? "Crowd threshold exceeded" : "All zones normal", s.alerts.length ? "crowded" : "less");
-    const avgOcc = freshZones.length ? freshZones.reduce((a, z) => a + z.event.occupancy, 0) / freshZones.length : 0;
-    addKpi("Mean Occupancy", freshZones.length ? Math.round(avgOcc) + "%" : "—", "Across fresh station zones");
-    const modes = new Set(freshZones.map(z => z.event.mode));
-    addKpi("Active Branch", modes.size ? [...modes].join(" + ") : "Standby", "Hybrid detector/density routing");
+    addKpi("Platforms (P1 + P2)", freshZones.some(z => z.kind === "platform") ? Math.round(platSum) : "—", "Waiting passengers");
+    addKpi("Staircases (S1 + S2)", freshZones.some(z => z.kind === "staircase") ? Math.round(stairSum) : "—", "Access corridor crowd");
+    addKpi("Exits / Corridors (E1 + E2)", freshZones.some(z => z.kind === "corridor") ? Math.round(exitSum) : "—", "Exit & concourse flow");
+    addKpi("Live Coaches (C1–C6)", liveCoaches ? Math.round(coachSum) : "—", `${liveCoaches}/6 coaches with live feed`);
+    addKpi("Active Crowd Alerts", s.alerts.length, s.alerts.length ? "Diversion review needed" : "All corridors normal", s.alerts.length ? "crowded" : "less");
     content.append(kpis);
 
-    const p = panel("Station Zone Map");
-    p.append(cameraMap(s.zones));
-    const a = panel("Crowd Alerts & Diversions");
+    const split = el("div", "split");
+    const a = panel("Crowd Alerts & Corridor Diversions");
     if (!s.alerts.length) a.append(el("p", "muted", "No active crowd alerts."));
     s.alerts.forEach(alert => {
       const item = el("div", "alert");
       const info = el("div");
       info.append(el("strong", "crowded", pretty(alert.zone) + " · Crowded"));
-      if (alert.suggested_zone) info.append(el("p", "muted", "Suggested diversion: " + pretty(alert.suggested_zone)));
+      if (alert.suggested_zone) info.append(el("p", "muted", "Suggested diversion: → " + pretty(alert.suggested_zone)));
       item.append(info);
       if (alert.acknowledged) item.append(el("span", "badge", "Acknowledged"));
       else {
@@ -650,12 +898,17 @@ function render(s) {
       }
       a.append(item);
     });
-    const split = el("div", "split");
-    split.append(p, a);
+    split.append(advicePanel(s), a);
     content.append(split);
 
-    const cards = panel("Zone Occupancy Breakdown");
-    const grid = el("div", "grid");
+    if (s.coaches?.length) {
+      const cp = panel("Real-Time Coach Occupancy & Effective Capacity");
+      cp.append(coachCards(s));
+      content.append(cp);
+    }
+
+    const cards = panel("All Station Channel Metrics");
+    const grid = el("div", "grid grid-3");
     s.zones.forEach(z => grid.append(zoneCard(z)));
     cards.append(grid);
     content.append(cards);
@@ -692,32 +945,162 @@ function render(s) {
         .then(rows => { if (selected === requested && Array.isArray(rows)) lastSeries = rows; })
         .catch(() => {});
     }
-  } else if (active === "platform" || active === "passenger") {
-    const p = panel(tr(active === "platform" ? "Arriving train · coach occupancy" : "Coach availability"));
-    const track = el("div", "train-track");
-    track.append(el("span", "", "← Front of Train (Coach 1)"), el("span", "badge info", s.coaches[0]?.source || "scenario"), el("span", "", "Rear of Train (Coach 6) →"));
-    p.append(track, coachCards(s));
+  } else if (active === "platform") {
+    const p = panel();
+    p.append(coachCards(s));
     content.append(p);
 
-    if (active === "passenger") {
-      content.append(advicePanel(s));
+    const capPanel = panel("Effective Boarding Capacity");
+    if (s.guidance) {
+      s.coaches.forEach((c, i) => {
+        const r = el("div", "row");
+        r.append(el("strong", "", pretty(c.id)), el("span", "badge info", `${Math.round(s.guidance.effective_capacity[i])} spaces`));
+        capPanel.append(r);
+      });
     } else {
-      initPlatformControls(s.coaches);
-      const capPanel = panel("Effective Boarding Capacity");
-      if (s.guidance) {
-        s.coaches.forEach((c, i) => {
-          const r = el("div", "row");
-          r.append(el("strong", "", pretty(c.id)), el("span", "badge info", `${Math.round(s.guidance.effective_capacity[i])} spaces`));
-          capPanel.append(r);
-        });
-      } else {
-        capPanel.append(el("p", "muted", tr("Waiting for fresh platform counts.")));
-      }
-
-      const split = el("div", "split");
-      split.append(capPanel, advicePanel(s));
-      content.append(split);
+      capPanel.append(el("p", "muted", tr("Waiting for fresh platform counts.")));
     }
+    const split = el("div", "split");
+    split.append(capPanel, advicePanel(s));
+    content.append(split);
+  } else if (active === "passenger") {
+    fetchPassengerForecast(false);
+    const pf = passengerForecast;
+    const ebc = pf?.ebc_and_guidance;
+    const fc = pf?.bmrcl_forecast;
+
+    // 1. Live Ran Camera Telemetry Summary KPI Row + Route Summary
+    const freshZones = s.zones.filter(z => z.event && !z.stale);
+    const platSum = freshZones.filter(z => z.kind === "platform").reduce((a, z) => a + z.event.count, 0);
+    const stairSum = freshZones.filter(z => z.kind === "staircase").reduce((a, z) => a + z.event.count, 0);
+    const exitSum = freshZones.filter(z => z.kind === "corridor").reduce((a, z) => a + z.event.count, 0);
+    const liveCoaches = s.coaches.filter(c => c.source === "camera").length;
+    const coachAvg = s.coaches.length ? s.coaches.reduce((a, c) => a + c.load, 0) / s.coaches.length : 0;
+
+    const kpis = el("div", "kpi-grid");
+    const addPaxKpi = (lbl, val, sub, cls = "") => {
+      const k = el("div", "kpi");
+      k.append(el("div", "label", lbl), el("div", "val " + cls, val), el("small", "", sub));
+      kpis.append(k);
+    };
+    addPaxKpi("Live Platforms", freshZones.some(z => z.kind === "platform") ? Math.round(platSum) : "—", "From ran platform videos");
+    addPaxKpi("Live Staircases", freshZones.some(z => z.kind === "staircase") ? Math.round(stairSum) : "—", "From ran staircase videos");
+    addPaxKpi("Live Exits", freshZones.some(z => z.kind === "corridor") ? Math.round(exitSum) : "—", "From ran exit videos");
+    addPaxKpi("Coach Avg Load", Math.round(coachAvg), `${liveCoaches}/6 live camera coaches`);
+    addPaxKpi("BMRCL Alight Rate", fc ? `${Math.round(fc.alighting_rate * 100)}%` : "25%",
+      pf?.bmrcl_model_trained ? `${pf.bmrcl_engine} (${pf.query.time_label})` : "Run bmrcl train to learn r");
+    content.append(kpis);
+
+    if (pf?.route) {
+      const rPanel = panel("Selected Route & Live Interchange Guidance");
+      const rHead = el("div", "row");
+      rHead.append(
+        el("strong", "", `${pf.query.start} → ${pf.query.end}`),
+        el("span", "badge info", `${pf.route.minutes.toFixed(1)} min · ${pf.route.stations.length} stops · ${pf.query.day_type}`)
+      );
+      rPanel.append(rHead);
+      if (pf.route.interchanges?.length) {
+        const ix = pf.route.interchanges.map(x => `${x.station} (${x.from_line} → ${x.to_line})`).join(" · ");
+        rPanel.append(el("p", "muted", `Interchange transfer: ${ix}`));
+      }
+      const stops = el("div", "route-stops");
+      pf.route.stations.forEach(st => stops.append(el("span", "stop-pill", st)));
+      rPanel.append(stops);
+      content.append(rPanel);
+    }
+
+    // 2. Arriving Train Diagram + Herding-Aware Recommended Coaches
+    const trainPanel = panel();
+    trainPanel.append(coachCards(s, ebc?.coaches, fc?.alighting_rate));
+    if (ebc?.recommendations?.length) {
+      const recStrip = el("div", "split");
+      recStrip.style.marginTop = "16px";
+      ebc.recommendations.forEach(rec => {
+        const box = el("div", "card");
+        const bestLabel = rec.recommended_coach
+          ? `Board ${pretty(rec.recommended_coach)} (${rec.recommended_share_pct}% split to prevent herding)`
+          : tr("No space available");
+        const topDist = (rec.distribution || []).map(d => `${pretty(d.coach)}: ${d.share_pct}% (${d.ebc} EBC)`).join(" · ");
+        box.append(
+          el("div", "row", ""),
+        );
+        const topRow = box.firstChild;
+        topRow.append(
+          el("strong", "", `${pretty(rec.platform)} (${rec.waiting} waiting)`),
+          el("span", "badge " + (rec.recommended_coach ? "less" : "stale"), bestLabel)
+        );
+        if (topDist) box.append(el("small", "", `Anti-herding softmax quota: ${topDist}`));
+        recStrip.append(box);
+      });
+      trainPanel.append(recStrip);
+    }
+    content.append(trainPanel);
+
+    // 3. Split: Live EBC Coach Breakdown Table (Left) | BMRCL Multi-Horizon Crowd Forecast (Right)
+    const split = el("div", "split");
+
+    const pEbc = panel("Effective Boarding Capacity (Live Ran Inputs + BMRCL Alighting)");
+    const coachesList = ebc?.coaches || s.coaches;
+    if (coachesList?.length) {
+      const tbl = el("table");
+      tbl.innerHTML = "<thead><tr><th>Coach</th><th>Load (L)</th><th>Alight Est (A)</th><th>EBC Spaces</th><th>P1 Share</th><th>P2 Share</th><th>Source</th></tr></thead>";
+      const tb = el("tbody");
+      const p1 = ebc?.probabilities?.[0] || s.guidance?.probabilities?.[0] || [];
+      const p2 = ebc?.probabilities?.[1] || s.guidance?.probabilities?.[1] || [];
+      coachesList.forEach((c, i) => {
+        const alEst = c.alighting_est ?? Math.round(c.load * (c.alight_rate || 0.25) * 10) / 10;
+        const ebcVal = c.ebc ?? Math.max(0, Math.round((c.capacity - c.load + alEst) * 10) / 10);
+        const trEl = el("tr");
+        trEl.innerHTML =
+          `<td><strong>${pretty(c.id)}</strong></td>` +
+          `<td>${Math.round(c.load)} / ${c.capacity}</td>` +
+          `<td>+${alEst.toFixed(1)}</td>` +
+          `<td class="${ebcVal > 5 ? "less" : "crowded"}"><strong>${ebcVal.toFixed(1)}</strong></td>` +
+          `<td>${p1[i] !== undefined ? Math.round(p1[i] * 100) + "%" : "—"}</td>` +
+          `<td>${p2[i] !== undefined ? Math.round(p2[i] * 100) + "%" : "—"}</td>` +
+          `<td>${c.source === "camera" ? "Live Video" : c.source}</td>`;
+        tb.append(trEl);
+      });
+      tbl.append(tb);
+      pEbc.append(tbl, el("p", "muted", "EBC = max(0, Capacity − Arriving Load + Expected Alighting); softmax quota splits passengers across best options to reduce herding."));
+    }
+
+    const pFc = panel("BMRCL Origin & Destination Crowd Forecast");
+    if (pf && !pf.bmrcl_model_trained) {
+      pFc.append(el("p", "notice", "BMRCL model not trained yet. Run `python -m metro_sarathi.bmrcl train` to display real 83-station hourly boardings, exits, and O-D forecasts."));
+    } else if (fc?.origin?.horizons?.length) {
+      const oH = fc.origin.horizons;
+      const dH = fc.destination?.horizons || [];
+      if (fc.od_pair) {
+        pFc.append(el("p", "notice",
+          `${fc.od_pair.period_label}: avg ${fc.od_pair.avg_hourly} pax/hr (` +
+          `${fc.od_pair.share_of_origin_pct}% of origin boardings; peak ${fc.od_pair.peak_hourly}/hr) · ` +
+          `${fc.od_pair.stops} stops · Est. Fare ₹${fc.od_pair.fare}`
+        ));
+      }
+      const fTbl = el("table");
+      fTbl.innerHTML = "<thead><tr><th>Horizon</th><th>Origin Boardings/hr</th><th>Per-Train Wait</th><th>Origin Exits/hr</th><th>Alight Rate r</th><th>Dest Exits/hr</th></tr></thead>";
+      const fTb = el("tbody");
+      oH.forEach((h, idx) => {
+        const dh = dH[idx];
+        const r = el("tr");
+        r.innerHTML =
+          `<td><strong>${h.label} (${h.time_label})</strong></td>` +
+          `<td>${Math.round(h.pred_entries_hr)}</td>` +
+          `<td>${h.per_train_boarding}</td>` +
+          `<td>${Math.round(h.pred_exits_hr)}</td>` +
+          `<td><strong>${Math.round(h.alight_rate * 100)}%</strong></td>` +
+          `<td>${dh ? Math.round(dh.pred_exits_hr) : "—"}</td>`;
+        fTb.append(r);
+      });
+      fTbl.append(fTb);
+      pFc.append(fTbl, el("p", "muted", `Origin: ${fc.origin.station} · Destination: ${fc.destination?.station || pf.query.end}`));
+    } else {
+      pFc.append(el("p", "muted", "Select Origin & Destination above to view station demand forecast."));
+    }
+
+    split.append(pEbc, pFc);
+    content.append(split);
   }
 }
 
@@ -737,7 +1120,6 @@ async function loadAnalyticsView() {
     const stations = stRes.ok ? await stRes.json() : [];
     content.replaceChildren();
 
-    // 1. Top Model Summary KPIs
     const kpis = el("div", "kpi-grid");
     const addKpi = (lbl, val, sub, cls = "") => {
       const k = el("div", "kpi");
@@ -758,7 +1140,6 @@ async function loadAnalyticsView() {
       ch ? `${ch.train.mean_boxes_per_kept_image.toFixed(1)} boxes/img · ${(ch.train.total_heads + ch.val.total_heads + ch.test.total_heads).toLocaleString()} heads` : "Not run");
     content.append(kpis);
 
-    // 2. Metro Test Counting Table + FIDTM Checkpoint Table
     const split1 = el("div", "split");
     const pEval = panel("MetroStation Unseen Test Split Evaluation (468 Frames)");
     if (eStu || eFid) {
@@ -806,7 +1187,6 @@ async function loadAnalyticsView() {
     split1.append(pEval, pFid);
     content.append(split1);
 
-    // 3. ONNX Benchmark + Calibration + Forecast
     const split2 = el("div", "split");
     const pRun = panel("ONNX Export Parity & Calibration");
     const rtTbl = el("table");
@@ -828,10 +1208,24 @@ async function loadAnalyticsView() {
       pRun.append(el("p", "muted", `Ridge calibration held-out MAE: ${c.calibrated.mae.toFixed(2)} (vs raw detector ${c.detector.mae.toFixed(2)}, FIDTM ${c.density.mae.toFixed(2)})`));
     }
 
-    const pFc = panel("Multi-Horizon Crowd Forecasting (5, 10, 15 min)");
+    const pFc = panel("Multi-Horizon Crowd Forecasting");
+    if (bm.bmrcl_forecast?.entries) {
+      const bf = bm.bmrcl_forecast;
+      const bt = el("table");
+      bt.innerHTML = "<thead><tr><th>BMRCL Target (83 Stations)</th><th>Engine</th><th>MAE</th><th>Persistence MAE</th><th>RMSE</th><th>R²</th></tr></thead>";
+      const btb = el("tbody");
+      [["Hourly Boardings (Entries)", bf.entries], ["Hourly Alightings (Exits)", bf.exits]].forEach(([lbl, obj]) => {
+        if (!obj?.model) return;
+        const r = el("tr");
+        r.innerHTML = `<td><strong>${lbl}</strong></td><td>${bf.engine}</td><td class='less'>${obj.model.mae.toFixed(2)}</td><td>${obj.persistence.mae.toFixed(2)}</td><td>${obj.model.rmse.toFixed(2)}</td><td>${obj.model.r2}</td>`;
+        btb.append(r);
+      });
+      bt.append(btb);
+      pFc.append(bt, el("p", "muted", `Split cutoff: ${bf.cutoff_date} · Train: ${bf.train_samples.toLocaleString()} · Test: ${bf.test_samples.toLocaleString()} · EBC Alight Rate MAE: ${bf.alight_rate_ebc ? bf.alight_rate_ebc.mae.toFixed(4) : "—"}`));
+    }
     if (bm.forecast?.metrics) {
       const ftbl = el("table");
-      ftbl.innerHTML = "<thead><tr><th>Horizon</th><th>GBDT MAE</th><th>Persistence MAE</th><th>GBDT RMSE</th><th>Windows</th></tr></thead>";
+      ftbl.innerHTML = "<thead><tr><th>Minute Horizon</th><th>GBDT MAE</th><th>Persistence MAE</th><th>GBDT RMSE</th><th>Windows</th></tr></thead>";
       const ftb = el("tbody");
       Object.entries(bm.forecast.metrics).forEach(([h, m]) => {
         const r = el("tr");
@@ -840,13 +1234,12 @@ async function loadAnalyticsView() {
       });
       ftbl.append(ftb);
       pFc.append(ftbl);
-    } else {
+    } else if (!bm.bmrcl_forecast) {
       pFc.append(el("p", "muted", "Train forecast model to see horizon comparisons."));
     }
     split2.append(pRun, pFc);
     content.append(split2);
 
-    // 4. Interactive Boarding Simulation Lab
     const pSim = panel("Herding-Aware Boarding Guidance Simulator (Live Interactive Run)");
     const simControls = el("div", "controls-grid");
     simControls.style.gridTemplateColumns = "repeat(auto-fit, minmax(150px, 1fr))";
@@ -900,7 +1293,6 @@ async function loadAnalyticsView() {
     pSim.append(simControls, simAct, simOut);
     content.append(pSim);
 
-    // 5. Bengaluru Metro Network Route Planner
     const pNet = panel("Bengaluru Metro Network Route Planner");
     if (stations.length) {
       const rGrid = el("div", "controls-grid");
@@ -942,14 +1334,52 @@ async function loadAnalyticsView() {
   }
 }
 
-async function poll() {
+// ---------- Multiplexed WebSocket Live Connection ----------
+function connectLiveWS() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${location.host}/ws/live`);
+  ws.onopen = () => {
+    document.querySelector("#dot").style.background = "#10b981";
+    document.querySelector("#connection").textContent = "Core Connected";
+  };
+  ws.onmessage = evt => {
+    try {
+      const msg = JSON.parse(evt.data);
+      if (msg.frames) {
+        Object.entries(msg.frames).forEach(([cid, f]) => {
+          const ui = channelUI[cid];
+          if (ui) {
+            ui.hint.classList.add("hidden");
+            ui.img.classList.remove("hidden");
+            ui.img.src = "data:image/jpeg;base64," + f.jpg;
+            updateChannelCard(cid, f.status);
+          }
+        });
+      }
+      if (msg.channels) {
+        Object.entries(msg.channels).forEach(([cid, st]) => updateChannelCard(cid, st));
+      }
+      if (msg.state) {
+        latest = msg.state;
+        render(msg.state);
+      }
+    } catch (e) {}
+  };
+  ws.onclose = () => {
+    document.querySelector("#dot").style.background = "#ef4444";
+    document.querySelector("#connection").textContent = "Reconnecting...";
+    setTimeout(connectLiveWS, 1500);
+  };
+  ws.onerror = () => ws.close();
+}
+
+async function pollStateFallback() {
   try {
     const r = await fetch("/api/state", { cache: "no-store" });
     if (!r.ok) throw Error();
     const s = await r.json();
     latest = s;
     render(s);
-    if (active === "staff") refreshVideoStatus();
     document.querySelector("#dot").style.background = "#10b981";
     document.querySelector("#connection").textContent = "Core Connected";
   } catch (e) {
@@ -958,7 +1388,7 @@ async function poll() {
     document.querySelector("#dot").style.background = "#ef4444";
     document.querySelector("#connection").textContent = "Core Disconnected";
   }
-  setTimeout(poll, 1000);
+  setTimeout(pollStateFallback, 1000);
 }
 
 if (active === "analytics") {
@@ -971,7 +1401,8 @@ if (active === "analytics") {
   loadAnalyticsView();
 } else {
   initStudio();
-  poll();
+  if ("WebSocket" in window) connectLiveWS();
+  else pollStateFallback();
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

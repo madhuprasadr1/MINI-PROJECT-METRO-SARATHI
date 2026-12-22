@@ -12,7 +12,7 @@ from metro_sarathi.annotate import split as annotate_split
 from metro_sarathi.core import load_station
 from metro_sarathi.density_train import density_target, PointDataset
 from metro_sarathi.evaluate import load_eval_records
-from metro_sarathi.models import DensityStudent, peak_points, point_density
+from metro_sarathi.models import BoxTracker, DensityStudent, Detector, peak_points, point_density
 from metro_sarathi.prepare import clipped_box, yolo_line
 from metro_sarathi.pseudo_points import load_items
 from metro_sarathi.reannotate import filter_boxes, nms_boxes, tile_grid
@@ -160,6 +160,17 @@ class PipelineTests(unittest.TestCase):
         self.assertAlmostEqual(kept_scores[0], 0.85, places=5)
         self.assertAlmostEqual(kept_scores[1], 0.35, places=5)
         self.assertEqual(dropped, 2)
+
+    def test_detector_iou_tracker_preserves_all_boxes(self):
+        trk = BoxTracker()
+        ids1 = trk.assign([(10, 10, 50, 90), (100, 10, 140, 90)])
+        self.assertEqual(ids1, [1, 2])
+        # Second frame: box 1 shifted slightly, box 2 unchanged, box 3 newly entered.
+        ids2 = trk.assign([(12, 12, 52, 92), (100, 10, 140, 90), (200, 20, 240, 100)])
+        self.assertEqual(ids2, [1, 2, 3])
+        trk.reset()
+        self.assertEqual(trk._next_id, 1)
+        self.assertEqual(trk._tracks, {})
 
 
 if __name__ == "__main__":

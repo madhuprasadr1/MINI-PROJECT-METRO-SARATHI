@@ -187,39 +187,101 @@ class StudentPredictor:
         return result
 
 
+class BoxTracker:
+    """Persistent IoU tracker that assigns IDs without dropping any detection."""
+
+    def __init__(self, iou_thresh=0.20, max_age=15):
+        self.iou_thresh = iou_thresh
+        self.max_age = max_age
+        self._next_id = 1
+        self._tracks = {}
+
+    def reset(self):
+        self._next_id = 1
+        self._tracks = {}
+
+    def assign(self, boxes):
+        if not boxes:
+            for tid in list(self._tracks):
+                b, miss = self._tracks[tid]
+                if miss + 1 >= self.max_age:
+                    del self._tracks[tid]
+                else:
+                    self._tracks[tid] = (b, miss + 1)
+            return []
+        if not self._tracks:
+            ids = []
+            for b in boxes:
+                tid = self._next_id
+                self._next_id += 1
+                self._tracks[tid] = (b, 0)
+                ids.append(tid)
+            return ids
+
+        from scipy.optimize import linear_sum_assignment
+        tids = list(self._tracks)
+        prev = np.asarray([self._tracks[t][0] for t in tids], dtype=np.float32)
+        curr = np.asarray(boxes, dtype=np.float32)
+        ix1 = np.maximum(prev[:, None, 0], curr[None, :, 0])
+        iy1 = np.maximum(prev[:, None, 1], curr[None, :, 1])
+        ix2 = np.minimum(prev[:, None, 2], curr[None, :, 2])
+        iy2 = np.minimum(prev[:, None, 3], curr[None, :, 3])
+        inter = np.maximum(0.0, ix2 - ix1) * np.maximum(0.0, iy2 - iy1)
+        pa = np.maximum(1e-6, (prev[:, 2] - prev[:, 0]) * (prev[:, 3] - prev[:, 1]))[:, None]
+        ca = np.maximum(1e-6, (curr[:, 2] - curr[:, 0]) * (curr[:, 3] - curr[:, 1]))[None, :]
+        iou = inter / np.maximum(1e-6, pa + ca - inter)
+        r_ind, c_ind = linear_sum_assignment(-iou)
+        assigned = [None] * len(boxes)
+        matched_t = set()
+        for r, c in zip(r_ind, c_ind):
+            if iou[r, c] >= self.iou_thresh:
+                tid = tids[r]
+                assigned[c] = tid
+                self._tracks[tid] = (boxes[c], 0)
+                matched_t.add(tid)
+        for tid in tids:
+            if tid not in matched_t:
+                b, miss = self._tracks[tid]
+                if miss + 1 >= self.max_age:
+                    del self._tracks[tid]
+                else:
+                    self._tracks[tid] = (b, miss + 1)
+        for i, tid in enumerate(assigned):
+            if tid is None:
+                tid = self._next_id
+                self._next_id += 1
+                self._tracks[tid] = (boxes[i], 0)
+                assigned[i] = tid
+        return assigned
+
+
 class Detector:
     def __init__(self, weights, device="auto", size=640, confidence=0.25, anchor="foot"):
         from ultralytics import YOLO
         self.net = YOLO(str(weights))
         self.device = device_name(device)
         self.size, self.confidence, self.anchor = size, confidence, anchor
-        self._reset_tracker = False
+        self._tracker = BoxTracker()
 
     def reset_tracker(self):
-        self._reset_tracker = True
+        self._tracker.reset()
 
-    def predict(self, frame, track=True):
-        options = dict(source=frame, imgsz=self.size, conf=min(self.confidence, 0.1) if track else self.confidence,
-                       classes=[0], device=self.device, verbose=False, max_det=1000)
-        if track:
-            persist = not self._reset_tracker
-            self._reset_tracker = False
-            result = self.net.track(persist=persist, tracker="bytetrack.yaml", **options)[0]
-        else:
-            result = self.net.predict(**options)[0]
+    def predict(self, frame, track=True, tracker=None):
+        # Always run full detector predict() so tracker confirmation lag never drops individuals.
+        result = self.net.predict(source=frame, imgsz=self.size, conf=self.confidence,
+                                  classes=[0], device=self.device, verbose=False, max_det=1000)[0]
         boxes = result.boxes
-        if boxes is None:
+        if boxes is None or len(boxes) == 0:
+            if track:
+                (tracker or self._tracker).assign([])
             return []
-        xyxy = boxes.xyxy.cpu().numpy()
-        conf = boxes.conf.cpu().numpy()
-        ids = boxes.id.int().cpu().tolist() if boxes.id is not None else [None]*len(xyxy)
+        xyxy = [tuple(map(float, b)) for b in boxes.xyxy.cpu().tolist()]
+        conf = [float(s) for s in boxes.conf.cpu().tolist()]
+        ids = (tracker or self._tracker).assign(xyxy) if track else [None] * len(xyxy)
         items = []
-        for box, score, track_id in zip(xyxy, conf, ids):
-            if score < self.confidence:
-                continue
-            x1, y1, x2, y2 = map(float, box)
-            anchor = ((x1+x2)/2, y2 if self.anchor == "foot" else (y1+y2)/2)
-            items.append({"box": (x1, y1, x2, y2), "score": float(score),
+        for (x1, y1, x2, y2), score, track_id in zip(xyxy, conf, ids):
+            anchor = ((x1 + x2) / 2, y2 if self.anchor == "foot" else (y1 + y2) / 2)
+            items.append({"box": (x1, y1, x2, y2), "score": score,
                           "id": track_id, "anchor": anchor})
         return items
 

@@ -1,4 +1,4 @@
-const CACHE="metro-sarathi-shell-v2";
+const CACHE="metro-sarathi-shell-v8";
 const SHELL=["/","/assets/style.css","/assets/app.js","/assets/manifest.webmanifest",
              "/assets/icon-192.png","/assets/icon-512.png"];
 self.addEventListener("install",event=>{

@@ -1,0 +1,84 @@
+physical_station_id,station_code,station_name,alt_names,line,lines_served,is_interchange,latitude,longitude,structure_type,multimodal_connection,opened_date
+STN_AGPP,AGPP,Attiguppe,Attiguppe,Purple Line,Purple Line,0,12.96191470293618,77.53394773016198,Elevated,None,2015-11-16
+STN_BTML,BTML,BTM Layout,BTM Layout,Yellow Line,Yellow Line,0,12.91639326184845,77.60811346997708,Elevated,None,2025-08-11
+STN_BYPL,BYPL,Baiyappanahalli,Baiyyappanahalli|SMVT Bengaluru Feeder,Purple Line,Purple Line,0,12.990554483212534,77.65285922011995,At-Grade,Indian Railways (BYPL/SMVB),2011-10-20
+STN_BSNK,BSNK,Banashankari,Banashankari|Banashankari TTMC,Green Line,Green Line,0,12.915614273931768,77.57350679112355,Elevated,BMTC TTMC,2017-06-18
+STN_BENN,BENN,Benniganahalli,Tin Factory|Jyothipuram,Purple Line,Purple Line,0,12.996387888661094,77.66817999804127,Elevated,None,2023-10-09
+STN_BTAG,BTAG,Beratena Agrahara,Beratena Agrahara,Yellow Line,Yellow Line,0,12.85627706264175,77.66332705534307,Elevated,None,2025-08-11
+STN_BIOC,BIOC,Biocon Hebbagodi,Hebbagodi|Biocon Hebbagodi,Yellow Line,Yellow Line,0,12.828710812238963,77.68124042221633,Elevated,None,2025-08-11
+STN_BOMN,BOMN,Bommanahalli,Bommanahalli|HSR Layout,Yellow Line,Yellow Line,0,12.910788050178365,77.6263954066705,Elevated,None,2025-08-11
+STN_CSBR,CSBR,Central Silk Board,Silk Board|Central Silk Board,Yellow Line,Yellow Line,0,12.916309602901755,77.62040871606416,Elevated,BMTC Silk Board Hub,2025-08-11
+STN_CHLG,CHLG,Challaghatta,Challaghatta,Purple Line,Purple Line,0,12.89742972864523,77.46110862473188,Elevated,None,2023-10-09
+STN_CKPE,CKPE,Chickpete,Chickpet,Green Line,Green Line,0,12.96749193240936,77.5746295664002,Underground,None,2017-06-18
+STN_CKBL,CKBL,Chikkabidarakallu,Chikkabidarakallu|Jindal Station,Green Line,Green Line,0,13.05234892972687,77.48782081719257,Elevated,None,2024-11-07
+STN_CBPK,CBPK,Cubbon Park,Chinnaswamy Stadium,Purple Line,Purple Line,0,12.980973157500646,77.59731531148601,Underground,None,2016-04-30
+STN_DSH,DSH,Dasarahalli,Dasarahalli,Green Line,Green Line,0,13.043630333265105,77.51232413414971,Elevated,None,2015-05-01
+STN_DJNR,DJNR,Deepanjali Nagar,Deepanjali Nagar,Purple Line,Purple Line,0,12.95208637780934,77.53682305815943,Elevated,None,2015-11-16
+STN_DELT,DELT,Delta Electronics Bommasandra,Bommasandra|Delta Electronics Bommasandra,Yellow Line,Yellow Line,0,12.819554566256349,77.68874260122776,Elevated,None,2025-08-11
+STN_KLPK,KLPK,Doddakallasandra,Doddakallasandra|Krishna Leela Park,Green Line,Green Line,0,12.884671555869152,77.55283752193314,Elevated,None,2021-01-15
+STN_VDSA,VDSA,Dr B R Ambedkar Station Vidhana Soudha,Vidhana Soudha|Dr BR Ambedkar Station,Purple Line,Purple Line,0,12.979864961313217,77.59272336959114,Underground,None,2016-04-30
+STN_ELCT,ELCT,Electronic City,Electronic City,Yellow Line,Yellow Line,0,12.856540082718247,77.6632844805006,Elevated,None,2025-08-11
+STN_GDCP,GDCP,Garudacharapalya,Garudacharpalya,Purple Line,Purple Line,0,12.99356529018332,77.7035422416802,Elevated,None,2023-03-26
+STN_YPI,YPI,Goraguntepalya,Goraguntepalya|Yeshwanthpur Industry,Green Line,Green Line,0,13.028301733390634,77.54083314756997,Elevated,None,2014-03-01
+STN_HLRU,HLRU,Halasuru,Ulsoor,Purple Line,Purple Line,0,12.976461748613309,77.62599421470517,Elevated,None,2011-10-20
+STN_HONG,HONG,Hongasandra,Hongasandra|Oxford College,Yellow Line,Yellow Line,0,12.901564275197902,77.63201731671333,Elevated,None,2025-08-11
+STN_DKIA,DKIA,Hoodi,Doddanekundi Industrial Area,Purple Line,Purple Line,0,12.988860888190697,77.7112455459338,Elevated,None,2023-03-26
+STN_UWVL,UWVL,Hopefarm Channasandra,Ujjwal Vidyalaya|Channasandra,Purple Line,Purple Line,0,12.987287989039856,77.75362905487141,Elevated,None,2023-03-26
+STN_HSRD,HSRD,Hosa Road,Hosa Road|Basapura Road,Yellow Line,Yellow Line,0,12.870954607235095,77.65240551582984,Elevated,None,2025-08-11
+STN_HUSK,HUSK,Huskur Road,Huskur Road,Yellow Line,Yellow Line,0,12.838801516419265,77.67744675745203,Elevated,None,2025-08-11
+STN_IDN,IDN,Indiranagar,Indira Nagar|CMH Road,Purple Line,Purple Line,0,12.97817633767371,77.63833237615901,Elevated,None,2011-10-20
+STN_INFO,INFO,Infosys Foundation Konappana Agrahara,Konappana Agrahara|Infosys Foundation,Yellow Line,Yellow Line,0,12.846265301448142,77.67111838863734,Elevated,None,2025-08-11
+STN_JLHL,JLHL,Jalahalli,Jalahalli,Green Line,Green Line,0,13.03983342913749,77.51993856672597,Elevated,None,2015-05-01
+STN_JDEV,JDEV,Jayadeva Hospital,Jayadeva Hospital,Yellow Line,Yellow Line,0,12.916581494388195,77.59980935088332,Elevated,None,2025-08-11
+STN_JYN,JYN,Jayanagar,Jayanagar,Green Line,Green Line,0,12.929840669497285,77.57988619531841,Elevated,None,2017-06-18
+STN_JPN,JPN,Jayaprakash Nagar,JP Nagar|Sarakki,Green Line,Green Line,0,12.907754589398724,77.57294540357847,Elevated,None,2017-06-18
+STN_BGUC,BGUC,Jnanabharathi,Bangalore University|Jnanabharathi Halt,Purple Line,Purple Line,0,12.935314595948553,77.51094510557249,Elevated,Indian Railways (JNB),2021-08-30
+STN_KDGD,KDGD,Kadugodi Tree Park,Kadugodi,Purple Line,Purple Line,0,12.98564895914214,77.74649441242647,Elevated,None,2023-03-26
+STN_KGIT,KGIT,Kengeri,Kengeri,Purple Line,Purple Line,0,12.908000528414776,77.47635533814359,Elevated,Indian Railways (KGI),2021-08-30
+STN_MLSD,MLSD,Kengeri Bus Terminal,Kengeri TTMC,Purple Line,Purple Line,0,12.914693378691132,77.48764207374924,Elevated,BMTC TTMC,2021-08-30
+STN_APRC,APRC,Konanakunte Cross,Konanakunte Cross|Anjanapura Road Cross,Green Line,Green Line,0,12.8888007892414,77.56253421589349,Elevated,None,2021-01-15
+STN_SRCS,SRCS,Krantivira Sangolli Rayanna Railway Station,KSR Railway Station|City Railway Station,Purple Line,Purple Line,0,12.976008262131824,77.56583383120827,Underground,Indian Railways (SBC),2016-04-30
+STN_KRMT,KRMT,Krishna Rajendra Market,KR Market|City Market,Green Line,Green Line,0,12.959932294022249,77.5744764607061,Underground,None,2017-06-18
+STN_KRAM,KRAM,Krishnarajapura,KR Puram|Krishnaraja Puram,Purple Line,Purple Line,0,13.000109487878468,77.67762137374501,Elevated,Indian Railways (KJM),2023-03-26
+STN_KUDG,KUDG,Kudlu Gate,Kudlu Gate,Yellow Line,Yellow Line,0,12.88995950750853,77.6393915313331,Elevated,None,2025-08-11
+STN_KDNH,KDNH,Kundalahalli,Kundalahalli Gate,Purple Line,Purple Line,0,12.97765359829927,77.71557999573454,Elevated,None,2023-03-26
+STN_LBGH,LBGH,Lalbagh,Lalbagh Botanical Garden,Green Line,Green Line,0,12.946254732955982,77.57978412485568,Elevated,None,2017-06-18
+STN_MDVA,MDVA,Madavara,Madavara|BIEC,Green Line,Green Line,0,13.057305736540789,77.47284456336152,Elevated,None,2024-11-07
+STN_MIRD,MIRD,Magadi Road,Magadi Road,Purple Line,Purple Line,0,12.975506428040612,77.55544831758021,Elevated,None,2015-11-16
+STN_KVPR,KVPR,Mahakavi Kuvempu Road,Kuvempu Road,Green Line,Green Line,0,12.99841526717467,77.55678376056714,Elevated,None,2014-03-01
+STN_MHLI,MHLI,Mahalakshmi,Mahalakshmi Layout,Green Line,Green Line,0,13.00826061879318,77.5490249784964,Elevated,None,2014-03-01
+STN_MAGR,MAGR,Mahatma Gandhi Road,MG Road,Purple Line,Purple Line,0,12.975662134700336,77.60675668731423,Elevated,None,2011-10-20
+STN_MJNN,MJNN,Manjunath Nagar,Manjunathanagara,Green Line,Green Line,0,13.050309930658864,77.49435262940555,Elevated,None,2024-11-07
+STN_SPGD,SPGD,Mantri Square Sampige Road,Sampige Road|Mantri Square,Green Line,Green Line,0,12.990327721922888,77.57064130660565,Elevated,None,2014-03-01
+STN_MYRD,MYRD,Mysuru Road,Mysore Road|Mysuru Road Satellite Bus Stand,Purple Line,Purple Line,0,12.946858387418128,77.52982785723236,Elevated,BMTC Satellite Bus Stand,2015-11-16
+STN_KGWA,KGWA,Nadaprabhu Kempegowda Station Majestic,Majestic|Kempegowda Station,Purple Line,Purple Line|Green Line,1,12.975590067133442,77.57312943953711,Underground,Indian Railways (SBC)|BMTC Kempegowda Bus Station,2016-04-30
+STN_NGSA,NGSA,Nagasandra,Nagasandra,Green Line,Green Line,0,13.048235759250636,77.50016269407276,Elevated,None,2015-05-01
+STN_VDHP,VDHP,Nallurhalli,Vydehi Hospital|Nallurahalli,Purple Line,Purple Line,0,12.976589596333106,77.72466078005057,Elevated,None,2023-03-26
+STN_NLC,NLC,National College,National College|Basavanagudi,Green Line,Green Line,0,12.950631634525797,77.57360886177281,Elevated,None,2017-06-18
+STN_NYHM,NYHM,Pantharapalya Nayandahalli,Nayandahalli,Purple Line,Purple Line,0,12.941797588038318,77.5234763861701,Elevated,Indian Railways (NYH),2021-08-30
+STN_PATG,PATG,Pattanagere,Pattanagere,Purple Line,Purple Line,0,12.924230380486732,77.49824216370163,Elevated,None,2021-08-30
+STN_ITPL,ITPL,Pattandur Agrahara,ITPL|International Tech Park,Purple Line,Purple Line,0,12.987593481259813,77.73773968216156,Elevated,None,2023-03-26
+STN_PEYA,PEYA,Peenya,Peenya,Green Line,Green Line,0,13.033118391115892,77.53332697706826,Elevated,None,2014-03-01
+STN_PYID,PYID,Peenya Industry,Peenya Industry,Green Line,Green Line,0,13.036458354217274,77.52527949619382,Elevated,None,2014-03-01
+STN_RAGI,RAGI,Ragigudda,Ragigudda,Yellow Line,Yellow Line,0,12.916937044436432,77.58811491944141,Elevated,None,2025-08-11
+STN_RJNR,RJNR,Rajajinagar,Rajajinagara,Green Line,Green Line,0,13.000384368675546,77.54978281307997,Elevated,None,2014-03-01
+STN_RRRN,RRRN,Rajarajeshwari Nagar,RR Nagar,Purple Line,Purple Line,0,12.936694859971253,77.51918485144977,Elevated,None,2021-08-30
+STN_RVR,RVR,Rashtreeya Vidyalaya Road,RV Road|Rashtreeya Vidyalaya Road,Green Line,Green Line|Yellow Line,1,12.921682975119769,77.58034551212715,Elevated,None,2017-06-18
+STN_SSFY,SSFY,Sandal Soap Factory,Sandal Soap Factory|Orion Mall,Green Line,Green Line,0,13.014730208261136,77.55393285920906,Elevated,None,2014-03-01
+STN_VWIA,VWIA,Seetharampalya,Visvesvaraya Industrial Area|Seetharamapalya,Purple Line,Purple Line,0,12.981166385300815,77.70869208296683,Elevated,None,2023-03-26
+STN_APTS,APTS,Silk Institute,Silk Institute|Anjanapura Township,Green Line,Green Line,0,12.86188492365142,77.5299227025075,Elevated,None,2021-01-15
+STN_SING,SING,Singasandra,Singasandra,Yellow Line,Yellow Line,0,12.880606490911724,77.64459712493286,Elevated,None,2025-08-11
+STN_MDVP,MDVP,Singayyanapalya,Mahadevapura,Purple Line,Purple Line,0,12.996617876714645,77.6923627944993,Elevated,None,2023-03-26
+STN_VSWA,VSWA,Sir M Visvesvaraya Central College,Central College|Sir M Visvesvaraya Station,Purple Line,Purple Line,0,12.974168198886217,77.5842874291484,Underground,None,2016-04-30
+STN_SECE,SECE,South End Circle,South End Circle,Green Line,Green Line,0,12.938445752632331,77.57998826578115,Elevated,None,2017-06-18
+STN_HSLI,HSLI,Sri Balagangadharanatha Swamiji Hosahalli,Hosahalli,Purple Line,Purple Line,0,12.97412637909184,77.5451915505767,Elevated,None,2015-11-16
+STN_SSHP,SSHP,Sri Sathya Sai Hospital,Sathya Sai Hospital,Purple Line,Purple Line,0,12.981163954989556,77.72734344000298,Elevated,None,2023-03-26
+STN_SPRU,SPRU,Srirampura,Srirampura,Green Line,Green Line,0,12.996621964716017,77.56342383447252,Elevated,None,2014-03-01
+STN_SVRD,SVRD,Swami Vivekananda Road,SV Road,Purple Line,Purple Line,0,12.986017295357373,77.64481259306632,Elevated,None,2011-10-20
+STN_TGTP,TGTP,Thalaghattapura,Thalaghattapura,Green Line,Green Line,0,12.87128839172768,77.53829248045223,Elevated,None,2021-01-15
+STN_TTY,TTY,Trinity,Trinity Circle,Purple Line,Purple Line,0,12.972943850856076,77.61671304691595,Elevated,None,2011-10-20
+STN_VJRH,VJRH,Vajarahalli,Vajarahalli,Green Line,Green Line,0,12.877208913252554,77.54462084968253,Elevated,None,2021-01-15
+STN_VJN,VJN,Vijayanagar,Vijayanagara|Vijayanagar TTMC,Purple Line,Purple Line,0,12.970906235005108,77.53720929635566,Elevated,BMTC TTMC,2015-11-16
+STN_WHTM,WHTM,Whitefield (Kadugodi),Whitefield|Kadugodi,Purple Line,Purple Line,0,12.995699152518254,77.75773036744444,Elevated,BMTC Bus Feeder,2023-03-26
+STN_PUTH,PUTH,Yelachenahalli,Yelachenahalli|Puttenahalli,Green Line,Green Line,0,12.896263086955518,77.56998536015898,Elevated,None,2017-06-18
+STN_YPM,YPM,Yeshwanthpur,Yeshwanthpur|Yesvantpur Junction,Green Line,Green Line,0,13.023274026904948,77.54978281301821,Elevated,Indian Railways (YPR)|BMTC TTMC,2014-03-01

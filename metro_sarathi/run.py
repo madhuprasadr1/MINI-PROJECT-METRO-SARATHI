@@ -11,7 +11,7 @@ import numpy as np
 
 from .calibrate import apply_calibration
 from .core import load_station, Router, ZoneState
-from .models import Detector, FIDTM, StudentPredictor, point_density
+from .models import BoxTracker, Detector, FIDTM, StudentPredictor, point_density
 from .prepare import IMAGE_EXTS
 
 
@@ -135,6 +135,7 @@ class Pipeline:
         self.states = {z["id"]: ZoneState() for z in config["zones"]}
         self.routers = {z["id"]: Router(args.threshold, args.margin) for z in config["zones"]}
         self.lines = LineCounter(config.get("lines", []))
+        self.tracker = BoxTracker()
         self.shape, self.masks, self.last_probe = None, {}, -float("inf")
 
     def process(self, frame, clock, still=False):
@@ -147,7 +148,13 @@ class Pipeline:
             self.masks = zone_masks(self.config["zones"], h, w)
             self.shape = (h, w)
         masks = self.masks
-        dets = self.detector.predict(frame, track=not still) if self.detector else []
+        if self.detector:
+            if getattr(self, "tracker", None) is not None:
+                dets = self.detector.predict(frame, track=not still, tracker=self.tracker)
+            else:
+                dets = self.detector.predict(frame, track=not still)
+        else:
+            dets = []
         if self.detector and not still:
             self.lines.update(dets, h, w, clock)
         det_counts = {key: 0 for key in masks}
@@ -190,6 +197,9 @@ class Pipeline:
             n = density_counts[key]
             if self.args.mode == "auto":
                 coarse = max(d or 0, n or 0)/z["area_m2"]
+                # Also engage density when occlusion makes density count far exceed detector boxes.
+                if d is not None and n is not None and n >= d + 5 and n >= 1.6 * max(1.0, d):
+                    coarse = max(coarse, self.args.threshold + self.args.margin + 1e-3)
                 modes[key] = self.routers[key].update(coarse)
             else:
                 modes[key] = "density" if self.args.mode == "density" else "detector"
