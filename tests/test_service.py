@@ -184,6 +184,43 @@ class ServiceTests(unittest.TestCase):
                     up1_path.unlink(missing_ok=True)
                     up2_path.unlink(missing_ok=True)
 
+    def test_held_coach_and_zone_counts_persist_until_new_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d)/"held.db")
+            core = Core(load_station(ROOT/"config/station_channels.json"), store)
+            now = datetime.now(timezone.utc)
+            core.ingest(Event(station="METRO_MAIN", zone="platform_1", ts=now,
+                              count=44, capacity=60, occupancy=73.3, level="Moderate",
+                              confidence=0.9, mode="detector"))
+            core.ingest(Event(station="METRO_MAIN", zone="coach_1", ts=now,
+                              count=29, capacity=40, occupancy=72.5, level="Moderate",
+                              confidence=0.9, mode="detector"))
+            core.ingest(Event(station="METRO_MAIN", zone="coach_4", ts=now,
+                              count=6, capacity=40, occupancy=15.0, level="Less crowded",
+                              confidence=0.9, mode="detector"))
+
+            # Force stale threshold expiration: held counts MUST persist (not revert to 15/38%).
+            core.stale_seconds = -1
+            core.snapshot_at = 0
+            snap = core.snapshot()
+            p1 = next(z for z in snap["zones"] if z["id"] == "platform_1")
+            self.assertTrue(p1["stale"])
+            self.assertIsNotNone(p1["held_event"])
+            self.assertEqual(p1["held_event"]["count"], 44)
+            self.assertEqual(snap["coaches"][0]["load"], 29)
+            self.assertEqual(snap["coaches"][0]["source"], "camera")
+            self.assertEqual(snap["coaches"][3]["load"], 6)
+            self.assertIsNotNone(snap["guidance"])
+
+            # Starting a new run for coach_1 clears only coach_1 while keeping coach_4 held.
+            core.clear_zone("coach_1")
+            snap2 = core.snapshot()
+            self.assertEqual(snap2["coaches"][0]["load"], 15)
+            self.assertEqual(snap2["coaches"][0]["source"], "illustrative scenario")
+            self.assertEqual(snap2["coaches"][3]["load"], 6)
+            self.assertEqual(snap2["coaches"][3]["source"], "camera")
+            store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

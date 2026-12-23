@@ -153,13 +153,14 @@ class Store:
 
 
 class Core:
-    def __init__(self, config, store, artifact=None, stale_seconds=10):
+    def __init__(self, config, store, artifact=None, stale_seconds=30):
         self.config, self.store, self.artifact, self.stale_seconds = config, store, artifact, stale_seconds
         self.station = config["station"]
         self.zones = {z["id"]: z for z in config["zones"]}
         self.coaches = [dict(c) for c in config.get("guidance", {}).get("coaches", [])]
         self.train_source = "illustrative scenario"
         self.previous, self.last_guidance, self.cached = None, 0, None
+        self.held_events = {}
         self.lock = threading.RLock()
         self.snapshot_at, self.snapshot_cache = 0, None
         self.forecast_cache = {}
@@ -170,6 +171,8 @@ class Core:
                 raise ValueError("Unknown station or zone")
             if event.level not in ("Less crowded", "Moderate", "Crowded"):
                 raise ValueError("Unknown occupancy level")
+            self.held_events[event.zone] = event.model_dump(mode="json")
+            self.snapshot_at = 0
         self.store.add(event)
 
     def ingest_many(self, events):
@@ -178,7 +181,23 @@ class Core:
             for event in events:
                 if event.station == self.station and event.zone in self.zones and event.level in ("Less crowded", "Moderate", "Crowded"):
                     valid.append(event)
+                    self.held_events[event.zone] = event.model_dump(mode="json")
+            if valid:
+                self.snapshot_at = 0
         self.store.add_many(valid)
+
+    def clear_zone(self, zone_id):
+        with self.lock:
+            self.held_events.pop(zone_id, None)
+            self.snapshot_at = 0
+
+    def clear_held(self):
+        with self.lock:
+            self.held_events.clear()
+            self.previous = None
+            self.last_guidance = 0
+            self.cached = None
+            self.snapshot_at = 0
 
     def update_train(self, coaches):
         expected = [c["id"] for c in self.coaches]
@@ -186,6 +205,8 @@ class Core:
             raise ValueError("Coach IDs and order must match the station configuration")
         with self.lock:
             self.coaches = [c.model_dump() for c in coaches]
+            for c in coaches:
+                self.held_events.pop(c.id, None)
             self.train_source = "operator input"
             self.last_guidance = 0
             self.snapshot_at = 0
@@ -197,6 +218,7 @@ class Core:
             self.zones = {z["id"]: z for z in config["zones"]}
             self.coaches = [dict(c) for c in config.get("guidance", {}).get("coaches", [])]
             self.train_source = "illustrative scenario"
+            self.held_events = {}
             self.previous = None
             self.last_guidance = 0
             self.cached = None
@@ -219,6 +241,7 @@ class Core:
             event, received = self.store.latest(self.station, z["id"])
             age = now-parse_time(event["ts"]).timestamp() if event else float("inf")
             fresh = received is not None and now-received <= self.stale_seconds and -5 <= age <= self.stale_seconds
+            held = self.held_events.get(z["id"])
             series = self.store.minute_series(self.station, z["id"])
             recent = [v[0] for v in series.values()]
             fallback = self.store.historical_average(self.station, z["id"], now) if not fresh else None
@@ -227,32 +250,37 @@ class Core:
                 fallback = sum(recent[-15:])/len(recent[-15:])
                 fallback_kind = "Recent historical mean"
             forecast = {}
-            if series and fresh:
+            if series and (fresh or held is not None):
                 cached_at, forecast = self.forecast_cache.get(z["id"], (0, {}))
                 if now-cached_at >= 10:
                     forecast = forecast_latest(series, self.artifact)
                     self.forecast_cache[z["id"]] = (now, forecast)
             zones.append({"id": z["id"], "kind": z.get("kind", "zone"), "capacity": z["capacity"],
                           "polygon": z["polygon"],
-                          "event": event, "stale": not fresh, "fallback_count": fallback,
+                          "event": event, "held_event": held, "stale": not fresh, "fallback_count": fallback,
                           "fallback_kind": fallback_kind,
                           "forecast": forecast})
         by_id = {z["id"]: z for z in zones}
+        def _effective(z):
+            if not z:
+                return None
+            if z["event"] and not z["stale"]:
+                return z["event"]
+            return z.get("held_event")
         with self.lock:
             coaches = [dict(c) for c in self.coaches]
             for c in coaches:
-                z = by_id.get(c["id"])
+                eff = _effective(by_id.get(c["id"]))
                 c["source"] = self.train_source
-                if z and z["event"] and not z["stale"]:
-                    c["load"] = z["event"]["count"]
+                if eff is not None:
+                    c["load"] = eff["count"]
                     c["source"] = "camera"
             g = self.config.get("guidance", {})
             platforms = g.get("platform_zones", [])
             if coaches and platforms:
-                valid = any(z in by_id and by_id[z]["event"] and not by_id[z]["stale"] for z in platforms)
+                valid = any(_effective(by_id.get(z)) is not None for z in platforms)
                 if valid and (self.cached is None or now-self.last_guidance >= 1):
-                    waiting = [by_id[z]["event"]["count"] if (z in by_id and by_id[z]["event"] and not by_id[z]["stale"]) else 0.0
-                               for z in platforms]
+                    waiting = [(_effective(by_id.get(z)) or {}).get("count", 0.0) for z in platforms]
                     self.cached = guidance(coaches, waiting, g["distances"], self.previous,
                                            g.get("beta", 1), g.get("distance_weight", 0.5), g.get("eta", 0.3))
                     self.previous = self.cached["probabilities"]
@@ -262,10 +290,12 @@ class Core:
                 advice = None
         alerts = self.store.alerts(self.station)
         for alert in alerts:
-            candidates = [by_id[k] for k in self.config.get("alternatives", {}).get(alert["zone"], [])
-                          if k in by_id and by_id[k]["event"] and not by_id[k]["stale"]]
-            candidates = [z for z in candidates if z["event"]["level"] != "Crowded"]
-            alert["suggested_zone"] = min(candidates, key=lambda z: z["event"]["occupancy"])["id"] if candidates else None
+            candidates = []
+            for k in self.config.get("alternatives", {}).get(alert["zone"], []):
+                eff = _effective(by_id.get(k))
+                if eff is not None and eff["level"] != "Crowded":
+                    candidates.append((k, eff))
+            alert["suggested_zone"] = min(candidates, key=lambda item: item[1]["occupancy"])[0] if candidates else None
         return {"station": self.station, "server_time": datetime.now(timezone.utc).isoformat(),
                 "zones": zones, "coaches": coaches, "platform_zones": platforms,
                 "guidance": advice, "alerts": alerts}
@@ -662,6 +692,11 @@ class MultiChannelRunner:
         den_model = self._get_density(den_kind, den_path, 640) if mode != "detector" else None
         pipe = Pipeline(args, active_config, detector_model=det_model, density_model=den_model)
 
+        if full_config_mode:
+            self.core.clear_held()
+        else:
+            self.core.clear_zone(cid)
+
         ch.stop_event.clear()
         with ch.cond:
             ch.status.update({
@@ -730,6 +765,8 @@ class MultiChannelRunner:
                 last_ingest = -1e9
                 last_den_c = 0.0
                 ema_fps = 0.0
+                last_events = None
+                pending_ingest = False
 
                 while not ch.stop_event.is_set():
                     ok, frame = cap.read()
@@ -756,10 +793,13 @@ class MultiChannelRunner:
                         if det_model is not None:
                             det_model.size, det_model.confidence, det_model.anchor = job.detector_size, job.conf, args.anchor
                         events, dets, heat = pipe.process(frame, clock)
+                    last_events = events
+                    pending_ingest = True
                     now_m = time.monotonic()
                     if now_m - last_ingest >= 0.35:
                         self.core.ingest_many([Event(**ev) for ev in events])
                         last_ingest = now_m
+                        pending_ingest = False
                     out = draw(frame, active_config, events, dets, heat, job.show_boxes)
                     dt = max(1e-4, time.perf_counter() - t0)
                     inst_fps = 1.0 / dt
@@ -785,6 +825,9 @@ class MultiChannelRunner:
                         "level": lvl,
                         "active_mode": amode,
                     })
+
+                if pending_ingest and last_events:
+                    self.core.ingest_many([Event(**ev) for ev in last_events])
 
                 with ch.cond:
                     ch.status["running"] = False

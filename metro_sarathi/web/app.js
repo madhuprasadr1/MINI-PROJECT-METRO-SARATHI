@@ -711,23 +711,26 @@ async function refreshWorkspace(rebuildChannels = false) {
 }
 
 // ---------- Shared Zone / Coach / Forecast Renderers ----------
+const zoneEv = z => (z?.event && !z.stale) ? z.event : (z?.held_event || null);
+
 function zoneCard(z) {
   const c = el("article", "card");
   c.append(el("h3", "", pretty(z.id)), el("small", "", pretty(z.kind) + " · cap " + z.capacity));
-  const e = z.event;
+  const e = zoneEv(z);
+  const isHeld = Boolean(z.stale && z.held_event);
   if (!e) {
+    if (z.event && z.stale) {
+      c.append(
+        el("div", "number stale", z.fallback_count === null ? "—" : Math.round(z.fallback_count)),
+        el("span", "badge stale", z.fallback_kind || "Stale")
+      );
+      return c;
+    }
     c.append(el("div", "number stale", "—"), el("span", "badge stale", "No feed"));
     return c;
   }
-  if (z.stale) {
-    c.append(
-      el("div", "number stale", z.fallback_count === null ? "—" : Math.round(z.fallback_count)),
-      el("span", "badge stale", z.fallback_kind || "Stale")
-    );
-    return c;
-  }
   const t = tone(e.level);
-  c.append(el("div", "number", Math.round(e.count)), el("span", "badge " + t, tr(e.level)));
+  c.append(el("div", "number", Math.round(e.count)), el("span", "badge " + t, tr(e.level) + (isHeld ? " · Held" : "")));
   const bar = el("div", "bar");
   const fill = el("span", t);
   fill.style.width = Math.min(100, e.occupancy) + "%";
@@ -813,7 +816,8 @@ function advicePanel(s) {
     const best = Math.max(...probs);
     const bestIdx = probs.indexOf(best);
     const zState = s.zones.find(item => item.id === z);
-    const pCount = (zState?.event && !zState.stale) ? ` (${Math.round(zState.event.count)} waiting)` : "";
+    const zE = zoneEv(zState);
+    const pCount = zE ? ` (${Math.round(zE.count)} waiting)` : "";
     const row = el("div", "row");
     row.append(
       el("strong", "", pretty(z) + pCount),
@@ -862,10 +866,10 @@ function render(s) {
   content.replaceChildren();
 
   if (active === "staff") {
-    const freshZones = s.zones.filter(z => z.event && !z.stale);
-    const platSum = freshZones.filter(z => z.kind === "platform").reduce((a, z) => a + z.event.count, 0);
-    const stairSum = freshZones.filter(z => z.kind === "staircase").reduce((a, z) => a + z.event.count, 0);
-    const exitSum = freshZones.filter(z => z.kind === "corridor").reduce((a, z) => a + z.event.count, 0);
+    const activeZones = s.zones.filter(z => zoneEv(z) !== null);
+    const platSum = activeZones.filter(z => z.kind === "platform").reduce((a, z) => a + zoneEv(z).count, 0);
+    const stairSum = activeZones.filter(z => z.kind === "staircase").reduce((a, z) => a + zoneEv(z).count, 0);
+    const exitSum = activeZones.filter(z => z.kind === "corridor").reduce((a, z) => a + zoneEv(z).count, 0);
     const coachSum = s.coaches.reduce((a, c) => a + (c.source === "camera" ? c.load : 0), 0);
     const liveCoaches = s.coaches.filter(c => c.source === "camera").length;
 
@@ -875,9 +879,9 @@ function render(s) {
       k.append(el("div", "label", lbl), el("div", "val " + cls, val), el("small", "", sub));
       kpis.append(k);
     };
-    addKpi("Platforms (P1 + P2)", freshZones.some(z => z.kind === "platform") ? Math.round(platSum) : "—", "Waiting passengers");
-    addKpi("Staircases (S1 + S2)", freshZones.some(z => z.kind === "staircase") ? Math.round(stairSum) : "—", "Access corridor crowd");
-    addKpi("Exits / Corridors (E1 + E2)", freshZones.some(z => z.kind === "corridor") ? Math.round(exitSum) : "—", "Exit & concourse flow");
+    addKpi("Platforms (P1 + P2)", activeZones.some(z => z.kind === "platform") ? Math.round(platSum) : "—", "Waiting passengers");
+    addKpi("Staircases (S1 + S2)", activeZones.some(z => z.kind === "staircase") ? Math.round(stairSum) : "—", "Access corridor crowd");
+    addKpi("Exits / Corridors (E1 + E2)", activeZones.some(z => z.kind === "corridor") ? Math.round(exitSum) : "—", "Exit & concourse flow");
     addKpi("Live Coaches (C1–C6)", liveCoaches ? Math.round(coachSum) : "—", `${liveCoaches}/6 coaches with live feed`);
     addKpi("Active Crowd Alerts", s.alerts.length, s.alerts.length ? "Diversion review needed" : "All corridors normal", s.alerts.length ? "crowded" : "less");
     content.append(kpis);
@@ -971,10 +975,10 @@ function render(s) {
     const fc = pf?.bmrcl_forecast;
 
     // 1. Live Ran Camera Telemetry Summary KPI Row + Route Summary
-    const freshZones = s.zones.filter(z => z.event && !z.stale);
-    const platSum = freshZones.filter(z => z.kind === "platform").reduce((a, z) => a + z.event.count, 0);
-    const stairSum = freshZones.filter(z => z.kind === "staircase").reduce((a, z) => a + z.event.count, 0);
-    const exitSum = freshZones.filter(z => z.kind === "corridor").reduce((a, z) => a + z.event.count, 0);
+    const activeZones = s.zones.filter(z => zoneEv(z) !== null);
+    const platSum = activeZones.filter(z => z.kind === "platform").reduce((a, z) => a + zoneEv(z).count, 0);
+    const stairSum = activeZones.filter(z => z.kind === "staircase").reduce((a, z) => a + zoneEv(z).count, 0);
+    const exitSum = activeZones.filter(z => z.kind === "corridor").reduce((a, z) => a + zoneEv(z).count, 0);
     const liveCoaches = s.coaches.filter(c => c.source === "camera").length;
     const coachAvg = s.coaches.length ? s.coaches.reduce((a, c) => a + c.load, 0) / s.coaches.length : 0;
 
@@ -984,9 +988,9 @@ function render(s) {
       k.append(el("div", "label", lbl), el("div", "val " + cls, val), el("small", "", sub));
       kpis.append(k);
     };
-    addPaxKpi("Live Platforms", freshZones.some(z => z.kind === "platform") ? Math.round(platSum) : "—", "From ran platform videos");
-    addPaxKpi("Live Staircases", freshZones.some(z => z.kind === "staircase") ? Math.round(stairSum) : "—", "From ran staircase videos");
-    addPaxKpi("Live Exits", freshZones.some(z => z.kind === "corridor") ? Math.round(exitSum) : "—", "From ran exit videos");
+    addPaxKpi("Live Platforms", activeZones.some(z => z.kind === "platform") ? Math.round(platSum) : "—", "From ran platform videos");
+    addPaxKpi("Live Staircases", activeZones.some(z => z.kind === "staircase") ? Math.round(stairSum) : "—", "From ran staircase videos");
+    addPaxKpi("Live Exits", activeZones.some(z => z.kind === "corridor") ? Math.round(exitSum) : "—", "From ran exit videos");
     addPaxKpi("Coach Avg Load", Math.round(coachAvg), `${liveCoaches}/6 live camera coaches`);
     addPaxKpi("BMRCL Alight Rate", fc ? `${Math.round(fc.alighting_rate * 100)}%` : "25%",
       pf?.bmrcl_model_trained ? `${pf.bmrcl_engine} (${pf.query.time_label})` : "Run bmrcl train to learn r");

@@ -557,12 +557,18 @@ def evaluate_passenger_journey(artifact, nodes, edges, config, snapshot, start, 
         now_ist = now_ist + timedelta(days=5 - now_ist.weekday())
     is_wknd = 1 if now_ist.weekday() >= 5 else 0
 
-    # Extract live metrics from ran video / camera channels.
+    # Extract live or held metrics from ran video / camera channels until next run.
     zones = snapshot.get("zones", [])
-    fresh_zones = [z for z in zones if z.get("event") and not z.get("stale")]
-    plat_waiting = [z["event"]["count"] for z in fresh_zones if z.get("kind") == "platform"]
-    stair_sum = sum(z["event"]["count"] for z in fresh_zones if z.get("kind") == "staircase")
-    exit_sum = sum(z["event"]["count"] for z in fresh_zones if z.get("kind") == "corridor")
+    def _eff(z):
+        if not z:
+            return None
+        if z.get("event") and not z.get("stale"):
+            return z["event"]
+        return z.get("held_event")
+    active_pairs = [(z, _eff(z)) for z in zones if _eff(z) is not None]
+    plat_waiting = [ev["count"] for z, ev in active_pairs if z.get("kind") == "platform"]
+    stair_sum = sum(ev["count"] for z, ev in active_pairs if z.get("kind") == "staircase")
+    exit_sum = sum(ev["count"] for z, ev in active_pairs if z.get("kind") == "corridor")
     live_coaches = [dict(c) for c in snapshot.get("coaches", [])]
     live_cam_count = sum(1 for c in live_coaches if c.get("source") == "camera")
 
@@ -598,8 +604,9 @@ def evaluate_passenger_journey(artifact, nodes, edges, config, snapshot, start, 
     distances = g_cfg.get("distances", [])
     by_zone = {z["id"]: z for z in zones}
     waiting_vec = [
-        by_zone[pz]["event"]["count"] if (pz in by_zone and by_zone[pz].get("event") and not by_zone[pz].get("stale"))
-        else (orig_forecast[0]["per_train_boarding"] * 0.5 if orig_forecast else 15.0)
+        (_eff(by_zone.get(pz)) or {}).get(
+            "count", orig_forecast[0]["per_train_boarding"] * 0.5 if orig_forecast else 15.0
+        )
         for pz in p_zones
     ]
 
@@ -653,8 +660,8 @@ def evaluate_passenger_journey(artifact, nodes, edges, config, snapshot, start, 
             "active_camera_coaches": live_cam_count,
             "total_coaches": len(ebc_coaches),
             "platform_waiting_total": round(sum(plat_waiting), 1) if plat_waiting else None,
-            "staircase_total": round(stair_sum, 1) if any(z.get("kind") == "staircase" for z in fresh_zones) else None,
-            "exit_total": round(exit_sum, 1) if any(z.get("kind") == "corridor" for z in fresh_zones) else None,
+            "staircase_total": round(stair_sum, 1) if any(z.get("kind") == "staircase" for z, _ in active_pairs) else None,
+            "exit_total": round(exit_sum, 1) if any(z.get("kind") == "corridor" for z, _ in active_pairs) else None,
             "alerts_count": len(snapshot.get("alerts", [])),
         },
         "bmrcl_forecast": {
