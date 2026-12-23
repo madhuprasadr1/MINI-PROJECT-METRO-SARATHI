@@ -443,10 +443,19 @@ class MultiChannelRunner:
         detectors = [{"label": lbl, "path": p} for lbl, p in det_candidates if (self.root / p).is_file()]
         densities = [{"label": lbl, "kind": k, "path": p} for lbl, k, p in den_candidates if (self.root / p).is_file()]
         videos = []
-        for folder, group in ((self.root / "data" / "videos", "sample"), (self.upload_dir, "uploaded")):
+        seen_paths = set()
+        for folder, group in (
+            (self.root / "data" / "demo-input", "sample"),
+            (self.root / "data" / "videos", "sample"),
+            (self.upload_dir, "uploaded"),
+        ):
             if folder.is_dir():
                 for f in sorted(folder.iterdir()):
                     if f.is_file() and f.suffix.lower() in (VIDEO_EXTS | IMAGE_EXTS):
+                        resolved = str(f.resolve())
+                        if resolved in seen_paths:
+                            continue
+                        seen_paths.add(resolved)
                         videos.append({
                             "name": f.name,
                             "path": str(f),

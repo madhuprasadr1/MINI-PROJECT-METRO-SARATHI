@@ -61,6 +61,7 @@ let selected = "platform_1";
 let seriesTimer = 0;
 let lastSeries = [];
 let channelUI = {};  // cid -> DOM refs & assigned source
+let latestChannelFrames = {};  // cid -> latest WS frame payload so already-completed feeds hydrate on load
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -225,6 +226,16 @@ function buildChannelCard(cid, meta) {
     card, badge, img, hint, selSrc, sBoxes, sDen, sActive, sFps, note,
     source: meta.source || ""
   };
+  const cached = latestChannelFrames[cid];
+  if (cached?.jpg) {
+    hint.classList.add("hidden");
+    img.classList.remove("hidden");
+    img.src = "data:image/jpeg;base64," + cached.jpg;
+  } else if (meta && meta.seq > 0) {
+    hint.classList.add("hidden");
+    img.classList.remove("hidden");
+    img.src = `/api/channels/${encodeURIComponent(cid)}/frame.jpg?seq=${meta.seq}`;
+  }
   return card;
 }
 
@@ -293,24 +304,51 @@ function buildChannelSections() {
   populateChannelSelects();
 }
 
+function normalizeMediaToken(name) {
+  const stem = String(name || "").replace(/^.*\//, "").replace(/^.*\\/, "").replace(/^\d+_/, "").replace(/\.[^.]+$/, "");
+  return stem.toLowerCase().replace(/staircase/g, "stair").replace(/stairs/g, "stair").replace(/[^a-z0-9]/g, "");
+}
+
+function matchDemoSource(cid, media, fallbackIdx = 0) {
+  if (!media || !media.length) return "";
+  const target = normalizeMediaToken(cid);
+  const ordered = [
+    ...media.filter(m => m.group === "sample"),
+    ...media.filter(m => m.group !== "sample").slice().reverse()
+  ];
+  return (
+    ordered.find(m => normalizeMediaToken(m.name) === target)?.path ||
+    ordered.find(m => normalizeMediaToken(m.name).includes(target))?.path ||
+    ordered[fallbackIdx % ordered.length].path
+  );
+}
+
 function populateChannelSelects() {
   if (!workspaceData) return;
   const videos = workspaceData.videos || [];
-  Object.entries(channelUI).forEach(([cid, ui]) => {
+  const entries = Object.entries(channelUI);
+  entries.forEach(([cid, ui], idx) => {
     const prev = ui.selSrc.value || ui.source || "";
     ui.selSrc.replaceChildren();
-    const o0 = el("option", "", "Select video / webcam or drop file...");
+    const o0 = el("option", "", "Select sample or drop file...");
     o0.value = "";
     ui.selSrc.append(o0);
     videos.forEach(v => {
-      const o = el("option", "", `${v.group === "uploaded" ? "[Up] " : ""}${v.name}`);
+      const tag = v.group === "uploaded" ? "[Up] " : (v.kind === "image" ? "[Img] " : "");
+      const o = el("option", "", `${tag}${v.name}`);
       o.value = v.path;
       ui.selSrc.append(o);
     });
     const cam = el("option", "", "Webcam #0");
     cam.value = "0";
     ui.selSrc.append(cam);
-    if (prev) ui.selSrc.value = prev;
+    const chosen = (prev && Array.from(ui.selSrc.options).some(o => o.value === prev))
+      ? prev
+      : matchDemoSource(cid, videos, idx);
+    if (chosen) {
+      ui.selSrc.value = chosen;
+      ui.source = chosen;
+    }
   });
 }
 
@@ -570,20 +608,12 @@ function initStudio() {
   const btnStopAll = el("button", "btn-danger", "Stop All");
 
   btnDemoAll.onclick = async () => {
-    const vids = (workspaceData?.videos || []).filter(v => v.kind === "video");
-    if (!vids.length) return;
-    const byName = namePart => vids.find(v => v.name.includes(namePart))?.path || vids[0].path;
+    const media = workspaceData?.videos || [];
+    if (!media.length) return;
     const assigned = {};
     Object.keys(channelUI).forEach((cid, idx) => {
-      if (cid === "platform_1") assigned[cid] = byName("2159016710");
-      else if (cid === "platform_2") assigned[cid] = byName("2198511109");
-      else if (cid === "staircase_1") assigned[cid] = byName("820985540");
-      else if (cid === "staircase_2") assigned[cid] = byName("2159016710");
-      else if (cid === "exit_1") assigned[cid] = byName("1464115930");
-      else if (cid === "exit_2") assigned[cid] = byName("2198511109");
-      else if (cid.startsWith("coach_")) assigned[cid] = vids[idx % vids.length].path;
-      else assigned[cid] = vids[idx % vids.length].path;
-      if (channelUI[cid]) {
+      assigned[cid] = matchDemoSource(cid, media, idx);
+      if (channelUI[cid] && assigned[cid]) {
         channelUI[cid].source = assigned[cid];
         channelUI[cid].selSrc.value = assigned[cid];
       }
@@ -629,7 +659,7 @@ function initStudio() {
   [["0.15", "0.15 (Max Recall)"], ["0.20", "0.20 (Balanced)"], ["0.30", "0.30 (Strict)"]].forEach(([v, t]) => {
     const o = el("option", "", t); o.value = v; selConf.append(o);
   });
-  selConf.value = String(studioState.conf);
+  selConf.value = studioState.conf.toFixed(2);
   selConf.onchange = () => { studioState.conf = Number(selConf.value); };
   const [fSize, selSize] = mkField("Detector Size", null);
   [["640", "640 px (Fast Multi-Cam)"], ["960", "960 px (High Detail)"]].forEach(([v, t]) => {
@@ -1382,6 +1412,7 @@ function connectLiveWS() {
       const msg = JSON.parse(evt.data);
       if (msg.frames) {
         Object.entries(msg.frames).forEach(([cid, f]) => {
+          latestChannelFrames[cid] = f;
           const ui = channelUI[cid];
           if (ui) {
             ui.hint.classList.add("hidden");

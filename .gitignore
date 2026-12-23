@@ -39,6 +39,7 @@ data/**
 !data/**/
 !data/**/.gitkeep
 !data/videos/*.mp4
+!data/demo-input/*
 !data/raw/network/bengaluru_metro_*.csv
 !data/processed/crowdhuman_clean/report.json
 
