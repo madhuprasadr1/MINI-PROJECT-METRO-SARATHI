@@ -1,377 +1,256 @@
 # Metro Sarathi
 
-Local prototype for metro crowd detection, density mapping, zone occupancy, forecasting and boarding guidance. Run all commands from this project directory in the VS Code PowerShell terminal.
+**AI-Based Real-Time Coach-Level Crowd Estimation, Ridership Forecasting, and Anti-Herding Guidance System for Urban Metro Stations**
 
-## What is included
+Metro Sarathi transforms raw station CCTV streams, in-coach feeds, and official ridership archives into real-time zone occupancy estimates, Effective Boarding Capacity (EBC) calculations, congestion alerts, and herding-aware coach recommendations—without transmitting raw video outside the edge node.
 
-- YOLO26 training for three independent CrowdHuman annotation types, with MetroStation person-box fine-tuning
-- FIDTM HRNet inference using the five supplied checkpoint families, plus a trainable ResNet-18 density student
-- Image, folder, video and webcam processing with ByteTrack, zone counts, heat overlays and line crossings
-- Density routing, camera-specific calibration, smoothing, occupancy levels and freshness handling
-- A local core with SQLite history, HTTP or MQTT ingestion, browser views for staff, platform and passengers
-- Minute-based 5, 10 and 15 minute forecasts, a persistence baseline, and a six-coach boarding simulation
-- ONNX export, optional TensorRT inference paths, evaluation scripts and tests
+---
 
-The included station layout, capacities, coach loads and distance matrix are illustrative. Replace them with surveyed values before interpreting occupancy as a real station measurement. The default platform scene does not reveal the number of passengers inside a train. Coach values come from configured scenarios, operator input or separately mapped coach camera zones.
+## Key Capabilities
 
-## Synopsis implementation map
+- **12-Channel Multi-Camera Station Studio:** Monitors **2 Platforms** (`platform_1`, `platform_2`), **2 Staircases** (`staircase_1`, `staircase_2`), **6 Coaches** (`coach_1`–`coach_6`), and **2 Exits/Corridors** (`exit_1`, `exit_2`) simultaneously via drag-and-drop uploads, batch upload, named samples in `data/demo-input/`, or live cameras.
+- **Density-Adaptive Edge Vision Cascade:** Combines **YOLO26s** (`crowd_s_best.pt`, `metro_best.pt`, and ONNX FP32) with an IoU **BoxTracker** (preserving 100% of filtered boxes) and a knowledge-distilled **ResNet-18 DensityStudent** (`best.pth` / `best.onnx`, ~12 ms vs. ~87 ms FIDTM HRNet-W48), plus an explicit occlusion guard that escalates to density regression when occluded crowds exceed box detections.
+- **Per-Camera Calibration & State Retention:** Applies per-camera Ridge regression, exponential moving average (EMA) smoothing, hysteresis occupancy grading (`Less crowded`, `Moderate`, `Crowded`), and held zone/coach session persistence (`Core.held_events`) until superseded by a new run.
+- **BMRCL 83-Station LightGBM Forecaster & O–D Routing:** Learns station-specific hourly boarding/exit demand and EBC alighting fractions (`r ∈ [0.10, 0.65]`) across all **83 Bengaluru Namma Metro stations** paired with shortest-path Dijkstra routing and interactive network mapping.
+- **Anti-Herding Softmax Boarding Advice:** Replaces winner-take-all "board the emptiest coach" prompts with pressure-weighted softmax quotas and damping, reducing coach load Gini imbalance while maintaining rapid boarding.
+- **4-View White Metro Web Interface:** Staff Control & Live Video (`?view=staff`), Arriving-Train Platform Board (`?view=platform`), Multilingual Passenger Guide (`?view=passenger` in English, Kannada, and Hindi), and Benchmarks & Network (`?view=analytics`).
 
-| Objective | Implementation |
-| --- | --- |
-| Data preparation | `prepare`, `annotate`, `geometry` |
-| Detection and dense counting | `train_detector`, `models`, `density_train`, `pseudo_points` |
-| Routing and camera calibration | `run`, `calibration_samples`, `calibrate` |
-| Zone occupancy and flow | `core`, `run` |
-| Core and three displays | `service`, `metro_sarathi/web` |
-| Forecast and boarding guidance | `forecast`, `simulate`, `core` |
-| Accuracy and runtime experiments | `evaluate`, `benchmark`, `export` |
+---
 
-The synopsis targets for accuracy, latency and throughput remain experimental targets until measured on the target hardware and footage.
+## System Architecture
 
-## 1. Install on Windows
+```text
++-----------------------------------------------------------------------------+
+| 1. SENSING LAYER                                                            |
+|    2 Platforms · 2 Staircases · 6 Coach Feeds · 2 Exits/Corridors           |
++--------------------------------------+--------------------------------------+
+                                       | Frames stay local on edge
++--------------------------------------v--------------------------------------+
+| 2. EDGE INFERENCE LAYER (metro_sarathi.run / models.py / calibrate.py)      |
+|    YOLO26s + BoxTracker  <-->  Occlusion Hybrid Router  <-->  DensityStudent|
+|    Ridge Calibration · EMA Smoothing · Hysteresis Grading · JSONL / MQTT    |
++--------------------------------------+--------------------------------------+
+                                       | Compact telemetry JSON / WS
++--------------------------------------v--------------------------------------+
+| 3. CORE SERVICE & FORECAST LAYER (service.py / core.py / bmrcl.py / forecast)|
+|    FastAPI + Multiplexed /ws/live · SQLite (WAL) · Held Session State       |
+|    LightGBM 83-Station EBC Forecaster · Corridor Diversions · Dijkstra Route|
++--------------------------------------+--------------------------------------+
+                                       | REST + WebSocket
++--------------------------------------v--------------------------------------+
+| 4. PRESENTATION LAYER (metro_sarathi/web/ · EN / KN / HI)                   |
+|    Staff Live Studio · Platform Coach Board · Passenger Guide · Analytics   |
++-----------------------------------------------------------------------------+
+```
 
-Install Python 3.11, the NVIDIA driver for the laptop, and VS Code. Open this directory in VS Code. Use a virtual environment.
+---
+
+## Quickstart
+
+### 1. Environment Setup (Windows PowerShell)
+
+Requires Python 3.11+ (NVIDIA GPU optional; CPU and ONNX Runtime paths supported).
 
 ```powershell
-python --version
-nvidia-smi
 python -m venv .venv
 $py = ".\.venv\Scripts\python.exe"
 & $py -m pip install --upgrade pip
 & $py -m pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
 & $py -m pip install -r requirements.txt
-& $py -c "import torch; print(torch.__version__, torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU only')"
-& $py -m unittest discover -s tests -v
 ```
 
-The CUDA wheel above is one matched PyTorch pair. If the driver cannot run it, use the [PyTorch installation selector](https://pytorch.org/get-started/locally/) for a compatible pair. For a CPU-only environment, install the same versions from the CPU index in [previous versions](https://pytorch.org/get-started/previous-versions/). Install PyTorch before the project requirements. Select the project .venv interpreter in VS Code.
-
-Start with batch 4 for YOLO26n at 640 and batch 4 with 384-pixel crops for the student. If VRAM runs out, reduce the batch to 2 or 1. Training large datasets may take many hours. Keep enough SSD space for original archives, extracted images and checkpoints.
-
-## 2. Place data and weights
-
-The folder structure is already created. Large data and model files are intentionally excluded.
-
-| Location | Contents |
-| --- | --- |
-| `data/raw/crowdhuman/` | Clean CrowdHuman images and official train/validation ODGT annotations |
-| `data/raw/metrostation/` | Extracted MetroStation JPEGImages and Annotations |
-| `data/raw/head_points/` | Manually labelled head-point JSONL files and extracted frame folders |
-| `data/videos/` | Your permitted demo videos and still images |
-| `data/calibration/` | Calibration CSV files and frame-point correspondences |
-| `models/fidtm/` | The five FIDTM .pth checkpoints |
-| `models/detector/` | Trained YOLO26 .pt checkpoints |
-| `models/student/` | Trained density student .pth or exported .onnx |
-| `models/forecast/` | Trained forecast .joblib artifact |
-| `data/processed/` | Generated detector datasets and manifests |
-| `runs/` | Local outputs, evaluation results and core history |
-
-The [Kaggle Crowd Human archive](https://www.kaggle.com/datasets/menhari/crowd-human-crowd-detection) available locally contains YOLO text labels and pseudo-label data. Its observed class IDs include values outside its one-class YAML. Those labels do not establish which boxes are full, visible or head. For the three supervised training runs, download `annotation_train.odgt` and `annotation_val.odgt` from the [official CrowdHuman page](https://www.crowdhuman.org/download). Use matching clean images from the Kaggle archive when IDs match. Download the official CrowdHuman image archives from the same page if IDs are missing. Keep the official splits intact.
-
-The [MetroStation dataset](https://figshare.com/articles/dataset/MetroStation_Dataset/20521848) supplies person boxes in XML. It does not supply head points or coach occupancy labels. The Bengaluru network archive supplies station and route metadata, not camera counts or train headways.
-
-### Extract the supplied archives
-
-Set the download folder to its actual location. The crowd extractor omits drawn images and cached labels.
-
-```powershell
-$src = "C:\Users\divya\Downloads\MINI project"
-& $py -m metro_sarathi.unpack --kind crowd --archive "$src\CrowdHuman.zip" --out data/raw/crowdhuman
-& $py -m metro_sarathi.unpack --kind metro --archive "$src\MetroStation.zip" --out data/raw/metrostation
-foreach ($name in @("ShanghaiA","ShanghaiB","QNRF","JHU","NWPU")) {
-    & $py -m metro_sarathi.unpack --kind weights --archive "$src\$name.zip" --out models/fidtm
-}
-& $py -m metro_sarathi.unpack --kind network --archive "$src\Bengaluru-Metro-Network-Dataset-main.zip" --out data/raw/network
-```
-
-If the Kaggle archive has a different name, substitute its filename. Put the two official ODGT files in `data/raw/crowdhuman/`. Keep only one clean image copy per ID under the selected image root. The extracted FIDTM paths from the supplied individual archives are
-
-| Model | Checkpoint |
-| --- | --- |
-| ShanghaiA | `models/fidtm/ShanghaiA/model_best_57.pth` |
-| ShanghaiB | `models/fidtm/ShanghaiB/model_best.pth` |
-| UCF-QNRF | `models/fidtm/QNRF/model_best_qnrf.pth` |
-| JHU | `models/fidtm/JHU/model_best_jhu.pth` |
-| NWPU | `models/fidtm/NWPU/model_best_nwpu.pth` |
-
-The separate checkpoints use the same HRNet architecture. Use one at a time and compare them on held-out metro frames. The source model names alone do not establish performance on this camera. The [FIDTM repository](https://github.com/dk-liang/FIDTM) and its MIT license are credited in `metro_sarathi/vendor/LICENSE.FIDTM`.
-
-## 3. Prepare the detector datasets
-
-Point `--images` at a directory containing the clean CrowdHuman images. The converter searches recursively and matches image IDs to the official ODGT files.
-
-```powershell
-& $py -m metro_sarathi.prepare crowd --images data/raw/crowdhuman --train-odgt data/raw/crowdhuman/annotation_train.odgt --val-odgt data/raw/crowdhuman/annotation_val.odgt --output data/processed/crowd --drop-ignored-images
-```
-
-This creates separate one-class datasets under `data/processed/crowd/full`, `visible` and `head`. It also writes `heads_train.jsonl` and `heads_val.jsonl`. The optional flag drops images with ignored annotations. Without it, ignored boxes are omitted and their regions can act as background in YOLO training. Review the number of retained images. The official test images have no public training labels.
-
-For a separately verified single-class YOLO export, the following converts a chosen class ID and drops empty-label crowd images. Use this only when you know what that ID represents (in the local Kaggle CrowdHuman YOLO export, `0` is `person`). It cannot recover the three box types from an unlabelled class mapping.
-
-```powershell
-& $py -m metro_sarathi.prepare import-yolo --source "data/raw/crowdhuman/dataset" --class-id 0 --drop-empty --output data/processed/verified_yolo
-```
-
-When official ODGT files are absent and the supplied CrowdHuman YOLO labels are noisy pseudo-labels, re-annotate the clean images with high-res tiled `yolo26x` + FIDTM verification (which also exports `heads_*.jsonl` and drawn previews, and supports `--resume`):
-
-```powershell
-& $py -m metro_sarathi.reannotate --source data/raw/crowdhuman/dataset --output data/processed/crowdhuman_clean --fidtm-weights models/fidtm/ShanghaiB/model_best.pth
-```
-
-To inspect or manually edit YOLO boxes on any folder of images, use `& $py -m metro_sarathi.annotate boxes --images <dir> --labels <labels_dir> --out <out_labels_dir>`.
-
-Prepare MetroStation with a category-stratified, sequence-level split to reduce adjacent-frame leakage while keeping `Escalator`, `Gate`, `Platform`, and `Stairs` represented in every split.
-
-```powershell
-& $py -m metro_sarathi.prepare metro --images data/raw/metrostation --annotations data/raw/metrostation --output data/processed/metro
-```
-
-The supplied archive has one XML filename without a matching image. The converter reports and skips unmatched annotations. Add `--strict` to stop instead. Grouping uses the filename prefix before the final frame number. Check that the resulting groups match the real camera sequences.
-
-## 4. Train YOLO26
-
-These commands train one detector for each annotation type. Each model sees one box per person and avoids double counting head and body boxes.
-
-```powershell
-foreach ($kind in @("full","visible","head")) {
-    & $py -m metro_sarathi.train_detector --data "data/processed/crowd/$kind/data.yaml" --weights yolo26n.pt --epochs 80 --batch 4 --size 640 --device 0 --name $kind
-}
-Copy-Item runs/detector/full/weights/best.pt models/detector/full_best.pt
-Copy-Item runs/detector/visible/weights/best.pt models/detector/visible_best.pt
-Copy-Item runs/detector/head/weights/best.pt models/detector/head_best.pt
-```
-
-Ultralytics downloads the initial YOLO26 weights when needed. If a run name already exists, it creates a numbered directory. Use the path printed by the training script in that case. Start with `--epochs 1` to check the setup. The nano model is the recommended starting point for 6 GB VRAM. Try `yolo26s.pt` with a smaller batch after the baseline works.
-
-Fine-tune the full-body detector on the MetroStation person boxes.
-
-```powershell
-& $py -m metro_sarathi.train_detector --data data/processed/metro/data.yaml --weights models/detector/full_best.pt --epochs 40 --batch 4 --size 640 --device 0 --name metro_full
-Copy-Item runs/detector/metro_full/weights/best.pt models/detector/metro_best.pt
-```
-
-To resume an interrupted Ultralytics run, pass its `last.pt` with `--resume`. Keep the original run directory and dataset available. Evaluate the held-out MetroStation test split before selecting the fine-tuned model.
-
-```powershell
-& $py -c "from ultralytics import YOLO; YOLO('models/detector/metro_best.pt').val(data='data/processed/metro/data.yaml', split='test', device=0)"
-```
-
-## 5. Run detection and density mapping
-
-Start with a still image in `data/videos/`.
-
-```powershell
-& $py -m metro_sarathi.run --source data/videos/test.jpg --mode auto --detector models/detector/metro_best.pt --density-weights models/fidtm/ShanghaiA/model_best_57.pth --output runs/test.jpg --show
-```
-
-Use a video, or camera index 0 for the laptop camera.
-
-```powershell
-& $py -m metro_sarathi.run --source data/videos/demo.mp4 --mode auto --detector models/detector/metro_best.pt --density-weights models/fidtm/ShanghaiA/model_best_57.pth --density-overlay --output runs/demo_annotated.mp4 --events runs/demo_events.jsonl --show --realtime
-& $py -m metro_sarathi.run --source 0 --mode auto --detector models/detector/metro_best.pt --density-weights models/fidtm/ShanghaiA/model_best_57.pth --show
-```
-
-Press Q or Escape to stop the preview. Use `--mode detector` for the detector alone and `--mode density` for FIDTM alone. The default auto mode runs the detector on sampled frames, probes FIDTM periodically, and runs it on every frame while a zone is routed to density. Both models run on a calibration pass. The heat overlay uses localized FIDTM peaks in dense zones and detector anchors in other zones. Add `--density-overlay` to show the density model and detector boxes together on every sampled frame. This increases inference cost. FIDTM peaks are locations, and the display converts them into unit-mass Gaussian blobs. The FIDTM output itself is not a count-density integral.
-
-Useful options are
-
-- `--anchor center` for the head detector, `--anchor foot` for full-body boxes
-- `--density-size 960` for a larger FIDTM input, with higher memory and latency
-- `--tile-size 768 --density-size 768` for overlapping FIDTM tiles on high-resolution images
-- `--sample-fps 5` for occupancy, or 10–15 for line-crossing experiments
-- `--density-device cpu` to move FIDTM off the GPU if memory is limited
-- `--threshold 0.8 --margin 0.15` for the initial density routing threshold in persons per square metre
-- `--hide-boxes` for a heat-only overlay
-
-Output videos contain local annotated frames. Omit `--output` when those frames should not be saved. Event messages contain counts and aggregate measurements only. FPS depends on camera resolution, model choice and the laptop. Measure it on the target machine.
-
-## 6. Configure the camera and calibrate
-
-Edit a copy of `config/station.json` for each camera. Zone polygons use normalized image coordinates from 0 to 1, with the origin at the top left. Zones are assigned in file order when they overlap. Set measured `area_m2`, rated `capacity`, zone kinds, and line endpoints. A line has an ID and a zone ID. The detector tracks crossing directions within its endpoints.
-
-For a planar floor, record at least four image points and their surveyed floor coordinates in metres. See `config/geometry_points.example.json`. Use more points when available and check the reported residual. Fit the geometry into a new config file.
-
-```powershell
-& $py -m metro_sarathi.geometry --config config/station.json --points data/calibration/geometry_points.json --out config/camera_a.json --map data/calibration/camera_a_area.npz
-```
-
-The fitted homography updates polygon areas and optionally exports a per-pixel area map. Stairs and nonplanar views need separate geometry or manually measured areas. Avoid projecting zones across the homography horizon. For a multi-camera station, use camera-specific edge configs with the same station ID and unique zone IDs, and a core config containing the union of those zones. `--zone-ids` can select a subset of a camera config.
-
-Extract frames from permitted footage and label the centre of every visible head. Use different clips or camera sessions for independent groups.
-
-```powershell
-& $py -m metro_sarathi.annotate extract --video data/videos/demo.mp4 --out data/raw/head_points/clip_a --every 2 --limit 150
-& $py -m metro_sarathi.annotate label --images data/raw/head_points/clip_a --out data/raw/head_points/clip_a.jsonl --group camera_a_day_1
-```
-
-In the annotation window, left-click to add a head, right-click to undo, N to save and advance, S to skip, and Q to quit. Empty frames can be saved with N. The tool resumes from saved images. A LabelMe alternative accepts point shapes named `head` or `person_head`.
-
-```powershell
-& $py -m metro_sarathi.annotate labelme --json-dir data/raw/head_points/labelme_a --out data/raw/head_points/clip_a.jsonl --group camera_a_day_1
-```
-
-For at least three independent groups, split the manifests by group. For a single numbered clip, a chronological split with a gap is available for an initial experiment. It remains a weaker test of generalisation.
-
-```powershell
-& $py -m metro_sarathi.annotate split --input data/raw/head_points/clip_a.jsonl data/raw/head_points/clip_b.jsonl data/raw/head_points/clip_c.jsonl --by group --out data/processed/metro_heads
-& $py -m metro_sarathi.annotate split --input data/raw/head_points/clip_a.jsonl --by time --gap 2 --out data/processed/metro_heads_time
-```
-
-Collect calibration features on held-out labelled clips. The input manifest contains `image`, `points` in original pixel coordinates, and `group`. Use at least two independent groups for the calibration fit and its held-out check. Keep a further independent test set for final reporting.
-
-```powershell
-Get-Content data/raw/head_points/calib_a.jsonl, data/raw/head_points/calib_b.jsonl | Set-Content -Encoding utf8 data/calibration/heldout.jsonl
-& $py -m metro_sarathi.calibration_samples --manifest data/calibration/heldout.jsonl --config config/camera_a.json --detector models/detector/head_best.pt --anchor center --density-weights models/fidtm/ShanghaiA/model_best_57.pth --out data/calibration/samples.csv
-& $py -m metro_sarathi.calibrate --csv data/calibration/samples.csv --out models/calibration.json
-```
-
-Use the same detector, density model, anchor and geometry at inference time as during calibration. Add `--calibration models/calibration.json` to the run command. The ridge model uses detector count, density count and detector-box area fraction. The displayed quality score combines image quality and model agreement heuristically. It is not a calibrated probability.
-
-## 7. Train the lightweight density student
-
-The student outputs a nonnegative map at stride four. Each labelled head contributes one unit of target mass, including at image boundaries. Training uses random crops, flips, brightness variation, a map loss and a count loss. Validation uses complete images resized to the configured maximum side and selects the checkpoint by count MAE.
-
-```powershell
-& $py -m metro_sarathi.density_train --train data/processed/crowd/heads_train.jsonl --val data/processed/crowd/heads_val.jsonl --out models/student --epochs 80 --batch 4 --crop 384 --imagenet
-```
-
-`--imagenet` downloads the ResNet-18 initialization when it is not cached. For an optional offline teacher pass, generate pseudo-points on an unlabelled training-only folder. The teacher labels receive a lower loss weight.
-
-```powershell
-& $py -m metro_sarathi.pseudo_points --images data/raw/head_points/unlabelled_train --weights models/fidtm/ShanghaiA/model_best_57.pth --out data/raw/head_points/teacher_train.jsonl
-& $py -m metro_sarathi.density_train --train data/processed/crowd/heads_train.jsonl --val data/processed/crowd/heads_val.jsonl --pseudo data/raw/head_points/teacher_train.jsonl --pseudo-weight 0.25 --out models/student --batch 4 --crop 384 --imagenet
-& $py -m metro_sarathi.run --source data/videos/demo.mp4 --mode auto --detector models/detector/head_best.pt --anchor center --density-kind student --density-weights models/student/best.pth --show --realtime
-```
-
-Pseudo-labels are model estimates. Inspect them and keep validation and test images out of the teacher training folder. For a metro-specific student, combine labelled training manifests and keep independent camera groups for validation.
-
-## 8. Compare counting methods
-
-Use the same held-out manifest (or `--counts-csv data/processed/metro/counts.csv --split test` with `--anchor foot`) for detector, density and routed counts. The example area is an assumption for this public-image experiment. Use surveyed areas for camera experiments.
-
-```powershell
-& $py -m metro_sarathi.evaluate --manifest data/processed/crowd/heads_val.jsonl --detector models/detector/head_best.pt --density-weights models/fidtm/ShanghaiA/model_best_57.pth --area-m2 60 --out runs/eval_fidtm
-& $py -m metro_sarathi.evaluate --manifest data/processed/crowd/heads_val.jsonl --detector models/detector/head_best.pt --density-kind student --density-weights models/student/best.pth --area-m2 60 --out runs/eval_student
-```
-
-The reports contain MAE and RMSE overall and by count range, plus p50 and p95 branch timings. Routed results here use both predictions for an offline comparison. The live router maintains hysteresis over time. Use independent metro frames to assess actual deployment accuracy. For occupancy level agreement, compare predicted levels against manually labelled levels on held-out frames.
-
-## 9. Start the live core and displays
-
-Open a second VS Code terminal in the project directory. Start the core in the first terminal.
-
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-& $py -m metro_sarathi.service --config config/station.json --db runs/core.sqlite3
-```
-
-Open these local pages in a browser
-
-- Staff dashboard at [http://127.0.0.1:8000/?view=staff](http://127.0.0.1:8000/?view=staff)
-- Platform board at [http://127.0.0.1:8000/?view=platform](http://127.0.0.1:8000/?view=platform)
-- Passenger guide at [http://127.0.0.1:8000/?view=passenger](http://127.0.0.1:8000/?view=passenger)
-
-In the second terminal, publish actual model counts during video replay.
-
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-& $py -m metro_sarathi.run --source data/videos/demo.mp4 --mode auto --detector models/detector/metro_best.pt --density-weights models/fidtm/ShanghaiA/model_best_57.pth --core-url http://127.0.0.1:8000 --show --realtime
-```
-
-The views refresh automatically. The staff view shows zone counts, alerts, acknowledgement and forecast history. Suggested diversions use the configured alternatives and require staff review. Platform and passenger views show coach occupancy and boarding guidance. English, Kannada and Hindi display labels are available. The passenger view includes an installable web app shell on supported browsers. Live data requires a connection to the core. After ten seconds without fresh data, the core marks a zone stale and shows a labelled historical average when available.
-
-To check the interface before training, run the synthetic publisher in the second terminal.
-
-```powershell
-& $py -m metro_sarathi.demo --seconds 120
-```
-
-This publishes synthetic counts and is labelled as such in the staff view. The default coach loads are illustrative. Supply an operator update with `POST /api/train` using a JSON array of coach objects with `id`, `capacity`, `load` and `alight_rate`. IDs and order must match the configuration. A fresh zone named `coach_1` through `coach_6` overrides the corresponding scenario load when those camera zones are configured.
-
-### MQTT option
-
-With a locally running MQTT broker, start the core with `--mqtt-host 127.0.0.1` and publish from the edge with `--mqtt-host 127.0.0.1` in place of `--core-url`. Both default to port 1883. The edge publishes one counts-only JSON message per zone on `metro/{station}/{zone}/state` with QoS 1. The HTTP path is sufficient for the local demonstration.
-
-## 10. Train forecasts
-
-Collect several days of real zone counts. The core stores one record per zone per emitted interval. Export minute means for training.
-
-```powershell
-& $py -m metro_sarathi.history_export --db runs/core.sqlite3 --out data/processed/history.csv
-& $py -m metro_sarathi.forecast train --csv data/processed/history.csv --out models/forecast/forecast.joblib --timezone Asia/Kolkata
-& $py -m metro_sarathi.service --db runs/core.sqlite3 --forecast models/forecast/forecast.joblib
-```
-
-Stop the previous core before starting it again. Forecast training uses twelve consecutive minute means, local time, weekday and optional `headway` minutes. The time-ordered holdout compares three gradient-boosted models against persistence. The service uses persistence until a complete twelve-minute window is available. Data must cover enough time for both training and holdout targets. Use multiple days for meaningful evaluation.
-
-To test the forecasting code with explicitly synthetic data, use
-
-```powershell
-& $py -m metro_sarathi.forecast demo-data --out data/processed/synthetic_history.csv --days 7
-& $py -m metro_sarathi.forecast train --csv data/processed/synthetic_history.csv --out models/forecast/synthetic_demo.joblib
-```
-
-Supply current headway in event messages or use `--headway` for a fixed demonstration value.
-
-## 11. Simulate boarding guidance
-
-Effective Boarding Capacity is `max(0, capacity - load + load * alight_rate)`. The guidance uses waiting pressure, walking distance, softmax probabilities and damping. The simulator compares no advice, the emptiest coach and herding-aware advice with shared random scenarios.
-
-```powershell
-& $py -m metro_sarathi.simulate --runs 30 --passengers 240 --out runs/simulation.json
-& $py -m metro_sarathi.simulate --runs 30 --sweep --out runs/sweep.json
-```
-
-The report includes Gini, load standard deviation, boarded fraction, mean boarding time, walking distance and advice change. Confidence intervals use a normal approximation. Boarding time is reported for boarded passengers, so read it alongside boarded fraction. The simulation assumes six equally spaced doors and a fixed walking speed.
-
-## 12. Export and benchmark
+Optional packages for ONNX inference and full BMRCL tabular training (`LightGBM` + `pyarrow` are already included in `requirements.txt`):
 
 ```powershell
 & $py -m pip install -r requirements-onnx.txt
-& $py -m metro_sarathi.export student --weights models/student/best.pth --out models/student/best.onnx
-& $py -m metro_sarathi.export detector --weights models/detector/metro_best.pt --format onnx --device 0
-& $py -m metro_sarathi.run --source data/videos/demo.mp4 --mode density --density-kind student --density-weights models/student/best.onnx --ort-provider cpu --show
 ```
 
-For a compatible TensorRT installation on the target GPU, Ultralytics can build a detector engine.
+### 2. Run the Test Suite
+
+Runs all **31 unit, API, BMRCL forecast, output-modality, and trained-checkpoint tests** across 6 test modules:
 
 ```powershell
-& $py -m metro_sarathi.export detector --weights models/detector/metro_best.pt --format engine --device 0 --half
-& $py -m metro_sarathi.export detector --weights models/detector/metro_best.pt --format engine --device 0 --int8 --data data/processed/metro/data.yaml
+& $py -m unittest discover -s tests -v
 ```
 
-Pass the resulting `.engine` file to `--detector`. Detector exports are placed under `runs/export/detector`, in a folder for each format and precision. INT8 needs representative calibration images. For a student ONNX model, an ONNX Runtime build with the matching CUDA and TensorRT execution providers can use `--ort-provider tensorrt --trt-cache runs/trt_cache`. The CPU ONNX Runtime package in `requirements-onnx.txt` does not provide TensorRT. Check the [ONNX Runtime TensorRT provider requirements](https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html) for the supported versions. Build and benchmark engines on the target GPU. The export and runtime paths are optional.
-
-Compare the same held-out frames across runtimes. Record p50 and p95 latency, throughput and count error. Model inference timing excludes camera capture and browser rendering. Measure the full camera-to-screen delay separately.
+### 3. Start the Live 12-Channel Web Application
 
 ```powershell
-& $py -m metro_sarathi.benchmark --manifest data/processed/crowd/heads_val.jsonl --kind detector --variant "pytorch=models/detector/metro_best.pt" --variant "onnx=runs/export/detector/onnx_fp32/metro_best.onnx" --device 0 --limit 200 --out runs/detector_benchmark.json
+& $py -m metro_sarathi.service --port 8000
 ```
 
-Add another `--variant` for each TensorRT engine. For student benchmarking, use `--kind student` and provide its .pth and .onnx paths. Name an ONNX variant `trt` to select the TensorRT execution provider.
+Open in your browser:
 
-## 13. Use the Bengaluru network data
+- **Staff Control & Live Video** (`Demo All 12 Channels at Once`): http://127.0.0.1:8000/?view=staff
+- **Platform Board** (Arriving Train Green/Amber/Red & EBC): http://127.0.0.1:8000/?view=platform
+- **Passenger Guide** (Origin–Destination EBC, BMRCL Forecast & Metro Map): http://127.0.0.1:8000/?view=passenger
+- **Benchmarks & Network Analytics**: http://127.0.0.1:8000/?view=analytics
 
-The network archive supplies station and directed edge CSV files. The route utility uses the provided travel and transfer times.
+### 4. Run All Trained Models & Save All Output Types
+
+Executes all trained PyTorch, ONNX, FIDTM HRNet-W48, Ridge calibration, LightGBM, HistGradientBoosting, and agent-simulation models against the 12 demo inputs (`data/demo-input/`) and saves every artifact format under `runs/all_models_outputs/`:
 
 ```powershell
-& $py -m metro_sarathi.network --nodes "data/raw/network/bengaluru_metro_nodes.csv" --edges "data/raw/network/bengaluru_metro_edges.csv" --from Whitefield --to Majestic
+& $py -m metro_sarathi.run_all_models --out runs/all_models_outputs
 ```
 
-Use an exact station name, station code or node ID from the CSV if a name differs. This network is static metadata and does not supply live arrivals.
+Generated output modalities under `runs/all_models_outputs/`:
 
-## Verification and limitations
+| Folder | Output Type | Contents |
+| :--- | :--- | :--- |
+| `images/detectors/`, `images/hybrid/` | `.jpg` | Bounding-box, zone-polygon, and hybrid-count renders across models |
+| `heatmaps/` | `.png` | JET/TURBO colorized density mass maps across Student and FIDTM models |
+| `comparisons/` | `.jpg` | 2×2 multi-model visual comparison grids (`YOLO26s Crowd`, `Metro`, `Student`, `FIDTM`) |
+| `videos/` | `.mp4` | Annotated H.264/MP4V streams with BoxTracker IDs and overlays (`platform_1`, `staircase_1`, `coach_1`, `exit_1`) |
+| `events/` | `.jsonl` | Per-frame structured telemetry streams across all 12 station channels |
+| `tables/` | `.csv` | `all_models_predictions.csv`, `model_inventory.csv`, `bmrcl_83station_predictions.csv`, `exported_counts.csv` |
+| `json/` | `.json` | `station_state_snapshot.json`, `bmrcl_passenger_journeys.json`, `boarding_simulation.json`, `synthetic_15min_forecast.json`, `all_models_summary.json` |
+| `charts/` | `.png` | Model count comparisons across channels & BMRCL top station peak forecasts |
+| `sqlite/` | `.sqlite3` | Local telemetry history database (`core_all_models.sqlite3`) |
 
-The test suite covers geometry, routing, count mass, model shapes, history, alerts and simulation. The project was also smoke-tested on CPU with one YOLO26 training epoch, the five supplied FIDTM checkpoints, one student training epoch, ONNX inference, synthetic forecast training and video-to-core delivery. These checks establish execution paths only. Full training, GPU throughput, real metro accuracy and operational guidance require measurements on your data and hardware.
+---
 
-The demo uses a browser UI for all three views and SQLite for local history. It does not include a deployed station installation, a native mobile app or a live BMRCL feed. Real coach occupancy requires camera coverage or operator-provided loads. Counts near zone boundaries can differ between head centres and body-foot anchors. Dense occlusion, camera movement and track ID changes can reduce accuracy. Validate thresholds and capacity values with the station team before any operational use.
+## Trained Models Inventory
 
-## References
+| Model Family | Artifact Path | Purpose | Runtime |
+| :--- | :--- | :--- | :--- |
+| **YOLO26s (Dense Recall)** | `models/detector/crowd_s_best.pt` | Trained 97 epochs on 11,313 Clean CrowdHuman images | PyTorch (FP32) |
+| **YOLO26s (Metro Domain)** | `models/detector/metro_best.pt` | Fine-tuned on MetroStation CCTV person boxes | PyTorch (FP32) |
+| **YOLO26s ONNX** | `runs/export/detector/onnx_fp32/metro_best.onnx` | Exported FP32 edge detector for ONNX Runtime CUDA/CPU | ONNX Runtime |
+| **DensityStudent (Crowd)** | `models/student_crowd/best.pth` | ResNet-18 FPN distilled from FIDTM on Clean CrowdHuman | PyTorch (FP32) |
+| **DensityStudent (Metro)** | `models/student/best.pth`, `best.onnx` | MetroStation domain student & ONNX FP32 export | PyTorch / ONNX |
+| **FIDTM HRNet-W48 Teachers** | `models/fidtm/{ShanghaiB,ShanghaiA,JHU,NWPU,QNRF}/*.pth` | High-resolution head-localization teachers (large local checkpoints) | PyTorch (FP32) |
+| **Per-Camera Calibration** | `models/calibration_metro.json`, `calibration_metro_student.json` | Ridge regression mapping `(raw_det, raw_density, fg)` -> calibrated count | Ridge JSON |
+| **BMRCL Ridership Forecaster** | `models/forecast/bmrcl_forecast.joblib` | LightGBM hourly boardings/exits & EBC alighting rates across 83 stations | LightGBM + Joblib |
+| **Short-Horizon Forecaster** | `models/forecast/synthetic_demo.joblib` | HistGradientBoosting 5 / 10 / 15-minute zone forecaster | scikit-learn |
 
-- [CrowdHuman official data and annotation format](https://www.crowdhuman.org/download)
-- [MetroStation dataset](https://figshare.com/articles/dataset/MetroStation_Dataset/20521848)
-- [Bengaluru Metro network dataset](https://doi.org/10.34740/kaggle/dsv/24357362)
-- [FIDTM paper](https://arxiv.org/abs/2102.07925) and [implementation](https://github.com/dk-liang/FIDTM)
-- [Ultralytics training](https://docs.ultralytics.com/modes/train/), [tracking](https://docs.ultralytics.com/modes/track/) and [export](https://docs.ultralytics.com/modes/export/)
+---
 
-Ultralytics has its own licensing terms. Review dataset and model terms for your intended use.
+## Verified Benchmark Summary
+
+All metrics below are recorded directly in `runs/*.json`, `models/forecast/*.metrics.json`, and `data/processed/crowdhuman_clean/report.json`:
+
+### Vision Detection, Density Estimation & Calibration
+
+| Benchmark | Evaluated Split / Setup | Key Result |
+| :--- | :--- | :--- |
+| **Clean CrowdHuman Re-Annotation** | `14,090` kept detector images (`402,032` heads) | `15.57` train boxes/img; removed `37,519` noisy pseudo-boxes |
+| **YOLO26s CrowdHuman (`crowd_s_best.pt`)** | Clean CrowdHuman held-out test (`n = 1,404`) | **90.49% mAP@50**, `73.65%` mAP@50-95 (`P=87.3%`, `R=82.9%`) |
+| **YOLO26s MetroStation (`metro_best.pt`)** | MetroStation unseen test (`n = 468`) | **92.62% mAP@50**, `64.39%` mAP@50-95 (`P=84.9%`, `R=89.2%`) |
+| **Counting MAE (MetroStation Test, `n = 468`)** | YOLO26s vs. DensityStudent vs. FIDTM ShanghaiB | Detector **1.06 MAE** (`11.2 ms` p50) · Student **2.68 MAE** (`12.0 ms`) · FIDTM **3.68 MAE** (`86.8 ms`) |
+| **ONNX Student Parity (`200` frames)** | `models/student/best.pth` vs. `best.onnx` | **2.046** MAE (PyTorch) vs. **2.046** MAE (ONNX), `12.1 ms` p50 |
+| **Per-Camera Ridge Calibration** | Held-out group `zhaji04` | Cuts MAE from `1.73` (detector) / `2.20` (FIDTM) down to **1.32 MAE** |
+
+### Ridership Forecasting & Anti-Herding Simulation
+
+| Model / Experiment | Scope / Split | Key Result |
+| :--- | :--- | :--- |
+| **BMRCL LightGBM Forecast** | 83 stations, `71,712` train / `19,920` unseen test (`2025-09-21..30`) | **Entries R² = 0.9786** (MAE `35.42` vs `120.85` persistence); **Exits R² = 0.9721**; **EBC Alight MAE = 0.0188** |
+| **Minute Horizon Forecast** | 7-day synthetic sequence (`5 / 10 / 15 min` ahead) | **1.71 / 1.72 / 1.71 MAE** vs. `2.30 / 2.43 / 2.60` persistence |
+| **Boarding Guidance Simulation** | `30` shared random seeds (`240` passengers, `6` coaches) | **Herding-Aware EBC:** Gini **0.0603**, **99.4%** boarded, `51.3s` vs. `89.1s` / Gini `0.1011` naive emptiest |
+
+---
+
+## Station Topology & API Reference
+
+Default station layout (`config/station_channels.json`, `METRO_MAIN`):
+
+- **Platforms (`platform_1`, `platform_2`):** `capacity = 60`, `area_m2 = 35` (mutual diversion pair)
+- **Staircases (`staircase_1`, `staircase_2`):** `capacity = 40`, `area_m2 = 20` (mutual diversion pair)
+- **Coaches (`coach_1`..`coach_6`):** `capacity = 40`, `area_m2 = 20` (live camera-driven coach occupancy & EBC)
+- **Exits / Corridors (`exit_1`, `exit_2`):** `capacity = 40`, `area_m2 = 20` (mutual diversion pair)
+
+Core HTTP & WebSocket endpoints in `metro_sarathi/service.py`:
+
+| Endpoint | Method | Purpose |
+| :--- | :--- | :--- |
+| `/api/workspace` | `GET` | Lists detectors, densities, `data/demo-input` + upload media, presets, and active channels |
+| `/api/channels/{id}/upload` | `POST` | Upload an MP4/JPG/PNG feed directly to a named station channel |
+| `/api/channels/start-batch` | `POST` | Start multiple or all 12 station channels concurrently (`start` / `stop` / `stop-all` per channel too) |
+| `/api/channels/{id}/frame.jpg` | `GET` | Latest annotated JPEG frame for any running or completed channel |
+| `/ws/live` | `WS` | Multiplexed WebSocket pushing changed channel thumbnails, statuses, and `Core` snapshot |
+| `/api/passenger/route-forecast` | `GET` | Origin–destination Dijkstra route + BMRCL LightGBM forecast + live camera EBC advice |
+| `/api/benchmarks`, `/api/simulate` | `GET`, `POST` | Returns saved benchmark JSONs and runs interactive 30-seed guidance simulations |
+
+---
+
+## Training, Evaluation & CLI Reference
+
+Single-stream CLI inference (image, directory, video, or webcam `0`):
+
+```powershell
+& $py -m metro_sarathi.run --source data/demo-input/platform1.mp4 --config config/station_channels.json --zone-ids platform_1 --detector models/detector/crowd_s_best.pt --density-kind student --density-weights models/student_crowd/best.pth --output runs/platform1_out.mp4 --events runs/platform1_events.jsonl
+```
+
+Key training and evaluation entry points:
+
+- **Re-annotate & Prepare Datasets:** `python -m metro_sarathi.reannotate`, `python -m metro_sarathi.prepare {crowd|metro|import-yolo}`
+- **Train YOLO26 Detector:** `python -m metro_sarathi.train_detector --data data/processed/metro/data.yaml --weights models/detector/crowd_s_best.pt --name metro_s --epochs 50`
+- **Distill ResNet-18 DensityStudent:** `python -m metro_sarathi.density_train --train ... --val ... --out models/student --imagenet`
+- **Fit Per-Camera Ridge Calibration:** `python -m metro_sarathi.calibration_samples ...` followed by `python -m metro_sarathi.calibrate ...`
+- **Train BMRCL 83-Station Forecaster:** `python -m metro_sarathi.bmrcl train --engine lightgbm`
+- **Evaluate & Benchmark ONNX/PyTorch:** `python -m metro_sarathi.evaluate ...` and `python -m metro_sarathi.benchmark ...`
+- **Export ONNX / TensorRT:** `python -m metro_sarathi.export {student|detector} ...`
+- **Run Agent Boarding Simulation:** `python -m metro_sarathi.simulate --runs 30 --passengers 240 --out runs/simulation.json`
+
+---
+
+## Repository Structure
+
+```text
+metro-sarathi/
+├── config/                  # Station topologies (station_channels.json, station.json, homography presets)
+├── data/
+│   ├── demo-input/          # 12 named demo inputs (platform1-2, stairs1-2, coach1-6, exit1-2)
+│   ├── raw/network/         # Bengaluru Metro (BMRCL) station node & edge CSV graph
+│   └── processed/           # Prepared dataset reports & synthetic history splits
+├── metro_sarathi/
+│   ├── web/                 # 4-view white metro UI (Times New Roman, index.html, app.js, styles.css, map)
+│   ├── bmrcl.py             # 83-station LightGBM ridership & EBC alighting pipeline
+│   ├── calibrate.py         # Per-camera Ridge regression calibration
+│   ├── core.py              # Zone geometry, EMA smoothing, hysteresis, EBC & softmax guidance
+│   ├── density_train.py     # Distilled ResNet-18 DensityStudent training & image IO
+│   ├── evaluate.py          # Held-out MAE/RMSE & branch timing evaluation
+│   ├── forecast.py          # 5/10/15-min HistGradientBoosting pipeline
+│   ├── models.py            # YOLO26 Detector, BoxTracker, FIDTM HRNet-W48, StudentPredictor (PTH/ONNX)
+│   ├── network.py           # Bengaluru Metro Dijkstra routing & fare/interchange metadata
+│   ├── prepare.py           # CrowdHuman & MetroStation stratified dataset preparation
+│   ├── reannotate.py        # High-res tiled YOLO26x + FIDTM CrowdHuman re-annotation
+│   ├── run.py               # Edge inference pipeline, heatmaps & Sink publishers (JSONL/HTTP/MQTT)
+│   ├── run_all_models.py    # Unified multi-model inference runner exporting all output modalities
+│   ├── service.py           # FastAPI Core, MultiChannelRunner & WebSocket server
+│   └── simulate.py          # Monte Carlo agent boarding & beta sensitivity simulator
+├── models/                  # Trained detectors, students (.pth/.onnx), calibrations & LightGBM forecasters
+├── runs/                    # Benchmark JSONs, ONNX exports & all_models_outputs/
+├── tests/                   # 6 unittest modules (31 tests across core, pipeline, prepare, bmrcl, service, models)
+├── Procfile                 # Cloud ASGI startup (uvicorn metro_sarathi.service:create_default_app --factory)
+├── requirements.txt
+└── LICENSE
+```
+
+---
+
+## Deployment
+
+`Procfile` configures single-command PaaS deployment from GitHub:
+
+```text
+web: uvicorn metro_sarathi.service:create_default_app --factory --host 0.0.0.0 --port ${PORT:-8000}
+```
+
+All lightweight deployable checkpoints (`crowd_s_best.pt`, `metro_best.pt`, `metro_best.onnx`, `student/best.pth`, `student/best.onnx`, `student_crowd/best.pth`, `bmrcl_forecast.joblib`, `synthetic_demo.joblib`, `calibration_metro*.json`) are tracked alongside `.gitignore` exclusions for 763 MB teacher checkpoints and bulky raw datasets.
+
+---
+
+## Project Context & Acknowledgements
+
+Developed as B.E. Mini Project (`BAIPRJ506`) in the **Department of Artificial Intelligence & Machine Learning, Bapuji Institute of Engineering and Technology (BIET), Davanagere (2026–27)**.
+
+- **Team (Batch No. 50):** Madhu Prasad R (`4BD24AI074`), Manjunath M S (`4BD24AI078`), Kishan R Revankar (`4BD24AI065`), Tarun F Mudalingammanavar (`4BD24AI195`)
+- **Guide:** Dr. Puneetha B H · **Project Coordinator:** Dr. Naveen Kumar K R · **HOD:** Dr. Mallikarjuna S B
+
+### Third-Party Credits & Data Sources
+
+- **Ultralytics YOLO26** for detection & export tooling (review Ultralytics licensing before commercial distribution).
+- **FIDTM** (`metro_sarathi/vendor/seg_hrnet.py`, MIT License in `metro_sarathi/vendor/LICENSE.FIDTM`).
+- **CrowdHuman**, **MetroStation**, and **BMRCL / Vonter `bmrcl-ridership-hourly`** ridership archives.

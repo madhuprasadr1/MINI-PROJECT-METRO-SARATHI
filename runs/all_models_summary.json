@@ -1,0 +1,557 @@
+{
+  "generated_utc": "2026-12-24T07:03:12.877666+00:00",
+  "models_executed": 15,
+  "inventory": [
+    {
+      "model_id": "yolo26s_crowd_clean",
+      "label": "YOLO26s Clean CrowdHuman",
+      "family": "detector",
+      "runtime": "pytorch",
+      "weights": "models/detector/crowd_s_best.pt",
+      "size_mb": 19.36,
+      "mean_latency_ms": 50.52
+    },
+    {
+      "model_id": "yolo26s_metro",
+      "label": "YOLO26s MetroStation",
+      "family": "detector",
+      "runtime": "pytorch",
+      "weights": "models/detector/metro_best.pt",
+      "size_mb": 19.35,
+      "mean_latency_ms": 31.16
+    },
+    {
+      "model_id": "yolo26s_metro_onnx",
+      "label": "YOLO26s MetroStation ONNX FP32",
+      "family": "detector",
+      "runtime": "onnx",
+      "weights": "runs/export/detector/onnx_fp32/metro_best.onnx",
+      "size_mb": 36.34,
+      "mean_latency_ms": 18.7
+    },
+    {
+      "model_id": "student_crowd",
+      "label": "ResNet-18 DensityStudent (CrowdHuman)",
+      "family": "density_student",
+      "runtime": "pytorch",
+      "weights": "models/student_crowd/best.pth",
+      "size_mb": 47.54,
+      "mean_latency_ms": 29.72
+    },
+    {
+      "model_id": "student_metro",
+      "label": "ResNet-18 DensityStudent (MetroStation)",
+      "family": "density_student",
+      "runtime": "pytorch",
+      "weights": "models/student/best.pth",
+      "size_mb": 47.54,
+      "mean_latency_ms": 24.25
+    },
+    {
+      "model_id": "student_onnx",
+      "label": "ResNet-18 DensityStudent ONNX FP32",
+      "family": "density_student",
+      "runtime": "onnx",
+      "weights": "models/student/best.onnx",
+      "size_mb": 47.45,
+      "mean_latency_ms": 98.1
+    },
+    {
+      "model_id": "fidtm_ShanghaiB",
+      "label": "FIDTM HRNet-W48 (ShanghaiB)",
+      "family": "density_fidtm",
+      "runtime": "pytorch",
+      "weights": "models/fidtm/ShanghaiB/model_best.pth",
+      "size_mb": 762.98,
+      "mean_latency_ms": 132.93
+    },
+    {
+      "model_id": "fidtm_ShanghaiA",
+      "label": "FIDTM HRNet-W48 (ShanghaiA)",
+      "family": "density_fidtm",
+      "runtime": "pytorch",
+      "weights": "models/fidtm/ShanghaiA/model_best_57.pth",
+      "size_mb": 762.98,
+      "mean_latency_ms": 114.65
+    },
+    {
+      "model_id": "fidtm_JHU",
+      "label": "FIDTM HRNet-W48 (JHU)",
+      "family": "density_fidtm",
+      "runtime": "pytorch",
+      "weights": "models/fidtm/JHU/model_best_jhu.pth",
+      "size_mb": 762.98,
+      "mean_latency_ms": 147.83
+    },
+    {
+      "model_id": "fidtm_NWPU",
+      "label": "FIDTM HRNet-W48 (NWPU)",
+      "family": "density_fidtm",
+      "runtime": "pytorch",
+      "weights": "models/fidtm/NWPU/model_best_nwpu.pth",
+      "size_mb": 762.98,
+      "mean_latency_ms": 109.82
+    },
+    {
+      "model_id": "fidtm_QNRF",
+      "label": "FIDTM HRNet-W48 (QNRF)",
+      "family": "density_fidtm",
+      "runtime": "pytorch",
+      "weights": "models/fidtm/QNRF/model_best_qnrf.pth",
+      "size_mb": 762.98,
+      "mean_latency_ms": 103.74
+    },
+    {
+      "model_id": "calib_student_ridge",
+      "label": "Ridge Calibration (Det + Student)",
+      "family": "calibration",
+      "runtime": "ridge_json",
+      "weights": "models/calibration_metro_student.json",
+      "size_mb": 0.0002,
+      "mean_latency_ms": 0.01
+    },
+    {
+      "model_id": "calib_fidtm_ridge",
+      "label": "Ridge Calibration (Det + FIDTM)",
+      "family": "calibration",
+      "runtime": "ridge_json",
+      "weights": "models/calibration_metro.json",
+      "size_mb": 0.0002,
+      "mean_latency_ms": 0.01
+    },
+    {
+      "model_id": "bmrcl_lightgbm",
+      "label": "LightGBM BMRCL 83-Station & EBC Forecaster",
+      "family": "forecast",
+      "runtime": "lightgbm_joblib",
+      "weights": "models/forecast/bmrcl_forecast.joblib",
+      "size_mb": 2.4,
+      "mean_latency_ms": 6.65
+    },
+    {
+      "model_id": "synthetic_hgbr",
+      "label": "HistGradientBoosting 5/10/15-min Forecaster",
+      "family": "forecast",
+      "runtime": "sklearn_joblib",
+      "weights": "models/forecast/synthetic_demo.joblib",
+      "size_mb": 0.86,
+      "mean_latency_ms": 1.2
+    }
+  ],
+  "predictions_count": 132,
+  "video_outputs": [
+    {
+      "channel": "platform_1",
+      "source": "platform1.mp4",
+      "kind": "video",
+      "frames_processed": 30,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "platform_1",
+        "ts": "2026-12-24T07:02:48.014201+00:00",
+        "count": 111.932,
+        "raw_count": 109.298,
+        "capacity": 60,
+        "occupancy": 186.554,
+        "level": "Crowded",
+        "confidence": 0.493,
+        "mode": "density",
+        "raw_det": 35.0,
+        "raw_density": 109.29837799072266,
+        "foreground": 0.23406153549382716,
+        "calibrated": false,
+        "latency_ms": 67.8
+      },
+      "output": "runs\\all_models_outputs\\videos\\platform_1_annotated.mp4",
+      "events_jsonl": "runs\\all_models_outputs\\events\\platform_1.jsonl"
+    },
+    {
+      "channel": "platform_2",
+      "source": "platform2.jpg",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "platform_2",
+        "ts": "2026-12-24T07:02:48.162131+00:00",
+        "count": 19.791,
+        "raw_count": 19.791,
+        "capacity": 60,
+        "occupancy": 32.984,
+        "level": "Less crowded",
+        "confidence": 0.784,
+        "mode": "density",
+        "raw_det": 15.0,
+        "raw_density": 19.7906551361084,
+        "foreground": 0.3338541666666667,
+        "calibrated": false,
+        "latency_ms": 100.35
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\platform_2_hybrid.jpg"
+    },
+    {
+      "channel": "staircase_1",
+      "source": "stairs1.mp4",
+      "kind": "video",
+      "frames_processed": 30,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "staircase_1",
+        "ts": "2026-12-24T07:02:51.685127+00:00",
+        "count": 263.497,
+        "raw_count": 264.267,
+        "capacity": 40,
+        "occupancy": 658.742,
+        "level": "Crowded",
+        "confidence": 0.524,
+        "mode": "density",
+        "raw_det": 99.0,
+        "raw_density": 264.2666320800781,
+        "foreground": 0.48634620949074076,
+        "calibrated": false,
+        "latency_ms": 76.23
+      },
+      "output": "runs\\all_models_outputs\\videos\\staircase_1_annotated.mp4",
+      "events_jsonl": "runs\\all_models_outputs\\events\\staircase_1.jsonl"
+    },
+    {
+      "channel": "staircase_2",
+      "source": "stairs2.jpg",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "staircase_2",
+        "ts": "2026-12-24T07:02:51.814504+00:00",
+        "count": 8.0,
+        "raw_count": 8.0,
+        "capacity": 40,
+        "occupancy": 20.0,
+        "level": "Less crowded",
+        "confidence": 0.517,
+        "mode": "detector",
+        "raw_det": 8.0,
+        "raw_density": 2.910170555114746,
+        "foreground": 0.19297200520833332,
+        "calibrated": false,
+        "latency_ms": 74.79
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\staircase_2_hybrid.jpg"
+    },
+    {
+      "channel": "coach_1",
+      "source": "coach1.mp4",
+      "kind": "video",
+      "frames_processed": 30,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "coach_1",
+        "ts": "2026-12-24T07:02:59.791195+00:00",
+        "count": 16.909,
+        "raw_count": 16.205,
+        "capacity": 40,
+        "occupancy": 42.273,
+        "level": "Moderate",
+        "confidence": 0.552,
+        "mode": "density",
+        "raw_det": 14.0,
+        "raw_density": 16.20490837097168,
+        "foreground": 0.5997135416666667,
+        "calibrated": false,
+        "latency_ms": 193.58
+      },
+      "output": "runs\\all_models_outputs\\videos\\coach_1_annotated.mp4",
+      "events_jsonl": "runs\\all_models_outputs\\events\\coach_1.jsonl"
+    },
+    {
+      "channel": "coach_2",
+      "source": "coach2.jpeg",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "coach_2",
+        "ts": "2026-12-24T07:03:00.105899+00:00",
+        "count": 9.0,
+        "raw_count": 9.0,
+        "capacity": 40,
+        "occupancy": 22.5,
+        "level": "Less crowded",
+        "confidence": 0.605,
+        "mode": "detector",
+        "raw_det": 9.0,
+        "raw_density": 4.568305492401123,
+        "foreground": 0.44251479289940826,
+        "calibrated": false,
+        "latency_ms": 131.03
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\coach_2_hybrid.jpg"
+    },
+    {
+      "channel": "coach_3",
+      "source": "coach3.jpeg",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "coach_3",
+        "ts": "2026-12-24T07:03:00.265551+00:00",
+        "count": 10.0,
+        "raw_count": 10.0,
+        "capacity": 40,
+        "occupancy": 25.0,
+        "level": "Less crowded",
+        "confidence": 0.586,
+        "mode": "detector",
+        "raw_det": 10.0,
+        "raw_density": 4.783882141113281,
+        "foreground": 0.05336593511450382,
+        "calibrated": false,
+        "latency_ms": 148.94
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\coach_3_hybrid.jpg"
+    },
+    {
+      "channel": "coach_4",
+      "source": "coach4.jpeg",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "coach_4",
+        "ts": "2026-12-24T07:03:00.403437+00:00",
+        "count": 10.227,
+        "raw_count": 10.227,
+        "capacity": 40,
+        "occupancy": 25.566,
+        "level": "Less crowded",
+        "confidence": 0.762,
+        "mode": "density",
+        "raw_det": 14.0,
+        "raw_density": 10.226536750793457,
+        "foreground": 0.35598765432098767,
+        "calibrated": false,
+        "latency_ms": 120.94
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\coach_4_hybrid.jpg"
+    },
+    {
+      "channel": "coach_5",
+      "source": "coach5.jpg",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "coach_5",
+        "ts": "2026-12-24T07:03:00.563431+00:00",
+        "count": 29.656,
+        "raw_count": 29.656,
+        "capacity": 40,
+        "occupancy": 74.139,
+        "level": "Moderate",
+        "confidence": 0.771,
+        "mode": "density",
+        "raw_det": 22.0,
+        "raw_density": 29.655704498291016,
+        "foreground": 0.5681476211649622,
+        "calibrated": false,
+        "latency_ms": 101.09
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\coach_5_hybrid.jpg"
+    },
+    {
+      "channel": "coach_6",
+      "source": "coach6.png",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "coach_6",
+        "ts": "2026-12-24T07:03:00.772970+00:00",
+        "count": 0.0,
+        "raw_count": 0.0,
+        "capacity": 40,
+        "occupancy": 0.0,
+        "level": "Less crowded",
+        "confidence": 0.991,
+        "mode": "detector",
+        "raw_det": 0.0,
+        "raw_density": 0.009007035754621029,
+        "foreground": 0.0,
+        "calibrated": false,
+        "latency_ms": 138.85
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\coach_6_hybrid.jpg"
+    },
+    {
+      "channel": "exit_1",
+      "source": "exit1.mp4",
+      "kind": "video",
+      "frames_processed": 30,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "exit_1",
+        "ts": "2026-12-24T07:03:03.160889+00:00",
+        "count": 90.5,
+        "raw_count": 94.334,
+        "capacity": 40,
+        "occupancy": 226.25,
+        "level": "Crowded",
+        "confidence": 0.579,
+        "mode": "density",
+        "raw_det": 44.0,
+        "raw_density": 94.33406829833984,
+        "foreground": 0.3238630883487654,
+        "calibrated": false,
+        "latency_ms": 48.67
+      },
+      "output": "runs\\all_models_outputs\\videos\\exit_1_annotated.mp4",
+      "events_jsonl": "runs\\all_models_outputs\\events\\exit_1.jsonl"
+    },
+    {
+      "channel": "exit_2",
+      "source": "exit2.jpg",
+      "kind": "image",
+      "frames_processed": 1,
+      "last_event": {
+        "station": "METRO_MAIN",
+        "zone": "exit_2",
+        "ts": "2026-12-24T07:03:03.248642+00:00",
+        "count": 5.527,
+        "raw_count": 5.527,
+        "capacity": 40,
+        "occupancy": 13.817,
+        "level": "Less crowded",
+        "confidence": 0.553,
+        "mode": "density",
+        "raw_det": 13.0,
+        "raw_density": 5.526805877685547,
+        "foreground": 0.25021484375,
+        "calibrated": false,
+        "latency_ms": 46.55
+      },
+      "output": "runs\\all_models_outputs\\images\\hybrid\\exit_2_hybrid.jpg"
+    }
+  ],
+  "simulation": [
+    {
+      "strategy": "none",
+      "runs": 30,
+      "metrics": {
+        "gini": {
+          "mean": 0.06589257110489476,
+          "sd": 0.019334579241118047,
+          "ci95_half_width": 0.00691879032428456
+        },
+        "load_std": {
+          "mean": 11.861876994265472,
+          "sd": 3.285948271191608,
+          "ci95_half_width": 1.1758614874054745
+        },
+        "boarded_fraction": {
+          "mean": 0.9745833333333334,
+          "sd": 0.037609196060970115,
+          "ci95_half_width": 0.013458277967455476
+        },
+        "mean_boarding_s": {
+          "mean": 50.62681263371423,
+          "sd": 1.2508478806368533,
+          "ci95_half_width": 0.4476101654851249
+        },
+        "mean_walk_m": {
+          "mean": 1.0047802097871568,
+          "sd": 0.03481739214102042,
+          "ci95_half_width": 0.01245924376517145
+        },
+        "advice_change": {
+          "mean": 0.0,
+          "sd": 0.0,
+          "ci95_half_width": 0.0
+        }
+      }
+    },
+    {
+      "strategy": "emptiest",
+      "runs": 30,
+      "metrics": {
+        "gini": {
+          "mean": 0.10112701711607036,
+          "sd": 0.02628004940799531,
+          "ci95_half_width": 0.009404194903764755
+        },
+        "load_std": {
+          "mean": 17.932773013390467,
+          "sd": 3.7071826594244053,
+          "ci95_half_width": 1.3265982773410425
+        },
+        "boarded_fraction": {
+          "mean": 0.9656944444444444,
+          "sd": 0.009199479759292604,
+          "ci95_half_width": 0.00329199155323148
+        },
+        "mean_boarding_s": {
+          "mean": 89.06903638524243,
+          "sd": 6.854089947857856,
+          "ci95_half_width": 2.452704588065955
+        },
+        "mean_walk_m": {
+          "mean": 22.703440965666157,
+          "sd": 5.716112869158753,
+          "ci95_half_width": 2.045484720326766
+        },
+        "advice_change": {
+          "mean": 0.06338028169014084,
+          "sd": 0.022115444526522532,
+          "ci95_half_width": 0.007913910186467959
+        }
+      }
+    },
+    {
+      "strategy": "herding_aware",
+      "runs": 30,
+      "metrics": {
+        "gini": {
+          "mean": 0.06034766017930894,
+          "sd": 0.018688919711211154,
+          "ci95_half_width": 0.006687744028805745
+        },
+        "load_std": {
+          "mean": 10.836090706700013,
+          "sd": 3.3272169821958193,
+          "ci95_half_width": 1.1906293059771043
+        },
+        "boarded_fraction": {
+          "mean": 0.9936111111111111,
+          "sd": 0.01076199618756909,
+          "ci95_half_width": 0.003851130876134577
+        },
+        "mean_boarding_s": {
+          "mean": 51.294000261695686,
+          "sd": 1.1377779613581298,
+          "ci95_half_width": 0.40714861451381806
+        },
+        "mean_walk_m": {
+          "mean": 10.566991776514723,
+          "sd": 0.7351523898454883,
+          "ci95_half_width": 0.2630709041198411
+        },
+        "advice_change": {
+          "mean": 0.007167965321838609,
+          "sd": 0.0023364015150454474,
+          "ci95_half_width": 0.0008360705446106962
+        }
+      }
+    }
+  ],
+  "output_directories": {
+    "images": "runs\\all_models_outputs\\images",
+    "heatmaps": "runs\\all_models_outputs\\heatmaps",
+    "comparisons": "runs\\all_models_outputs\\comparisons",
+    "videos": "runs\\all_models_outputs\\videos",
+    "events_jsonl": "runs\\all_models_outputs\\events",
+    "tables_csv": "runs\\all_models_outputs\\tables",
+    "json": "runs\\all_models_outputs\\json",
+    "charts": "runs\\all_models_outputs\\charts",
+    "sqlite": "runs\\all_models_outputs\\sqlite"
+  }
+}

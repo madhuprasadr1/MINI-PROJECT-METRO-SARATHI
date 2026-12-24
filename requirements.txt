@@ -1,9 +1,13 @@
-# Install the matching PyTorch and torchvision CUDA wheels first.
+# Core runtime & model inference dependencies for Metro Sarathi (GitHub / PaaS deploy ready).
+# For NVIDIA GPU acceleration locally on Windows, install CUDA PyTorch wheels first:
+# pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
 torch>=2.6,<3
 torchvision>=0.21,<1
 ultralytics==8.4.251
 numpy>=1.26,<3
-opencv-python>=4.10,<6
+scipy>=1.11,<2
+opencv-python>=4.10,<6; sys_platform == "win32" or sys_platform == "darwin"
+opencv-python-headless>=4.10,<6; sys_platform != "win32" and sys_platform != "darwin"
 PyYAML>=6,<7
 Pillow>=10,<14
 lap>=0.5.12,<1
@@ -14,5 +18,11 @@ websockets>=12,<17
 paho-mqtt>=2,<3
 scikit-learn>=1.4,<2
 lightgbm>=4.5,<5
+pandas>=2.2,<3
+pyarrow>=18,<21
 joblib>=1.3,<2
+threadpoolctl>=3,<4
 tzdata>=2024.1
+onnx>=1.16,<2
+onnxruntime>=1.18,<2
+matplotlib>=3.8,<4
